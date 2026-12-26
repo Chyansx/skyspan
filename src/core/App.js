@@ -1426,6 +1426,7 @@ export class App {
 
     for (const [id, rec] of this.solar.bodies) {
       const t = rec.body.type;
+      if (this.cam.distance < BODY_BY_ID[this.focusId].radius * 18 && id !== this.focusId && !rec.mesh.visible) continue;
       if (this.cam.distance < 4e9 && id !== this.focusId && rec.body.parent !== this.focusId) continue;
       const isMoon = !!rec.isMoon;
       if (isMoon) {
@@ -1452,11 +1453,13 @@ export class App {
         const oy = cam.view?.enabled ? 2 * cam.view.offsetY / innerHeight : 0;
         if (Math.hypot((v.x + ox) * cam.aspect, v.y - oy) <= limb && -camSpace.z > this.cam.distance) continue;
       }
+      const x = (v.x * 0.5 + 0.5) * innerWidth;
+      const y = (-v.y * 0.5 + 0.5) * innerHeight;
+      if (x < 0 || x + rec.body.name.length * 14 + 22 > innerWidth) continue;
+      if (this.layers.get('uiInfo') && !this.ui.infoClosed && x < innerWidth*0.242 && y > innerHeight*0.21 && y < innerHeight*0.72) continue;
       items.push({
         id,
-        name: rec.body.name,
-        x: (v.x * 0.5 + 0.5) * innerWidth,
-        y: (-v.y * 0.5 + 0.5) * innerHeight,
+        name: rec.body.name, x, y,
         visible: true,
         opacity: isFocus ? 1 : (isMoon ? 0.78 : 0.82),
         cls: isMoon ? 'moon' : id === 'earth' ? 'earth' : id === 'sun' ? 'sun' : t === 'dwarf' ? 'dwarf' : t === 'minor' ? 'minor' : t === 'comet' ? 'comet' : ''

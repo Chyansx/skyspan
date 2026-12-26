@@ -8,7 +8,7 @@ import {
 import { getStars, bvToRGB } from '../data/stars.js';
 import { AU, DEG, J2000 } from '../data/constants.js';
 import { orbitPosition, sampleOrbit, mulberry32, raDecToVec, rotationAngle, eclipticToThree } from '../core/astro.js';
-import { earthQuat } from '../core/orientation.js';
+import { earthQuat, orientPole } from '../core/orientation.js';
 import { ephemeris, moonGeocentric } from '../core/ephemeris.js';
 import { iauOrientation, hasIAU } from '../core/rotation.js';
 import {
@@ -17,6 +17,7 @@ import {
   BELT_VERT, BELT_FRAG
 } from '../shaders/planet.glsl.js';
 import { buildEarthTextures } from './earthTexture.js';
+import { buildImpactTexture } from './impacts.js';
 import { buildCloudTexture, buildGalaxyTexture } from './weather.js';
 import { EARTH_FRAG, CLOUD_FRAG, ATMOSPHERE_FRAG } from '../shaders/earth.glsl.js';
 
@@ -197,10 +198,12 @@ export class SolarScene {
     const type = typeOf(body);
     const c = new THREE.Color(body.color ?? 0x999999);
     const c2 = c.clone().offsetHSL(0.02, -0.06, type === 1 ? 0.20 : 0.12);
+    if (type === 0) { c.convertLinearToSRGB(); c2.convertLinearToSRGB(); }
     const uniforms = {
       uSunDir: { value: new THREE.Vector3() },
       uTime: { value: 0 }
     };
+    if (type === 0 || type === 7) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: false}});
     if (isEarth) Object.assign(uniforms, {
       uMap: { value: this.earthTex }, uLights: { value: this.earthLights },
       uWeather: { value: this.weather }, uClouds: { value: true },
@@ -246,7 +249,7 @@ export class SolarScene {
       if (!iau) tilt.rotation.z = (body.tilt || 0) * DEG;
       root.add(tilt);
 
-      const seg = body.type === 'planet' || body.id === 'sun' ? 160 : 72;
+      const seg = body.type === 'planet' || body.id === 'sun' ? 160 : 96;
       const mat = this.makeMaterial(body);
       const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, seg, Math.max(16, seg / 2)), mat);
       mesh.scale.setScalar(body.radius);
@@ -467,8 +470,7 @@ export class SolarScene {
             rec.moonData = m;
             // IAU WGCCRE 2015 月球定向：真实极轴 + 含 E1–E13 天平动项的本初子午线角
             const o = iauOrientation('moon', jd);
-            tmpV.set(o.x, o.y, o.z);
-            mesh.quaternion.setFromUnitVectors(UP, tmpV).multiply(tmpQ.setFromAxisAngle(UP, o.w));
+            orientPole(mesh.quaternion, o).multiply(tmpQ.setFromAxisAngle(UP, o.w));
           } else {
             // 其余卫星：在母星真实赤道面内按周期运动，倾角相对母星赤道
             const th = ((jd - J2000) / body.period) * Math.PI * 2 + (body.phase || 0);
@@ -489,8 +491,7 @@ export class SolarScene {
         root.position.set(0, 0, 0);
         const o = iauOrientation('sun', jd);
         if (o) {
-          tmpV.set(o.x, o.y, o.z);
-          rec.tilt.quaternion.setFromUnitVectors(UP, tmpV);
+          orientPole(rec.tilt.quaternion, o);
           mesh.rotation.y = o.w;
         } else {
           mesh.rotation.y = rotationAngle(body, jd);
@@ -506,8 +507,7 @@ export class SolarScene {
           } else {
             // 行星/冥王星：IAU 真实极轴指向 + 本初子午线角 W（含逆向自转）
             const o = iauOrientation(id, jd);
-            tmpV.set(o.x, o.y, o.z);
-            rec.tilt.quaternion.setFromUnitVectors(UP, tmpV);
+            orientPole(rec.tilt.quaternion, o);
             mesh.rotation.y = o.w;
           }
         } else {
@@ -552,6 +552,11 @@ export class SolarScene {
       const dist = Math.max(1, eye.distanceTo(root.position));
       const r = rec.body.radius * pixels / dist;
       const visible = r > 0.85 && (mat.uniforms.uFade?.value ?? 1) > 0.005;
+      if (visible && root.visible && r > 12 && mat.uniforms.uImpact && !mat.uniforms.uRelief.value) {
+        this.impacts ??= buildImpactTexture();
+        mat.uniforms.uImpact.value = this.impacts;
+        mat.uniforms.uRelief.value = true;
+      }
       rec.mesh.visible = visible;
       if (rec.ring) rec.ring.visible = visible;
       if (rec.atmosphere) rec.atmosphere.visible = visible;

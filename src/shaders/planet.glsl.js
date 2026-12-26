@@ -9,7 +9,11 @@ varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vPosL;
 varying vec3 vToEye;
+varying vec3 vEast;
 void main(){
+  // 极点的水平投影长度为零，改从球体 UV 求经线切向。
+  float phi = uv.x * PI * 2.0;
+  vEast = normalize(mat3(modelMatrix) * vec3(sin(phi),0.,cos(phi)));
   vUv = uv;
   vPosL = position;
   vNormalW = normalize(mat3(modelMatrix) * normal);
@@ -32,6 +36,10 @@ uniform vec3 uPole;
 uniform float uTime;
 uniform float uSeed;
 uniform float uId;
+uniform sampler2D uImpact;
+uniform bool uRelief;
+varying vec3 vEast;
+varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vPosL;
 varying vec3 vToEye;
@@ -42,6 +50,7 @@ void main(){
   vec3 p = normalize(vPosL);
   vec3 n = normalize(vNormalW);
   vec3 l = uSunDir;
+  vec3 litNormal = n;
   vec3 vdir = normalize(vToEye);
   vec3 col = uColor;
 
@@ -87,57 +96,74 @@ void main(){
     float capN = smoothstep(0.945, 0.978, p.y + fine*0.012);
     float capS = smoothstep(0.95, 0.982, -p.y + fine*0.012);
     col = mix(col, vec3(0.97, 0.96, 0.93), clamp(capN + capS, 0.0, 1.0));
-    col *= 0.92 + 0.14*fine;
+    // 稀薄沙尘下面的冲击地貌与暗色玄武岩区。
+    float erosion = fbm(p*34.0 + vec3(terr*3.,fine*2.,dark),4);
+    float highland = fbm(p*6.7 + vec3(erosion*0.58,fine,terr),4);
+    vec4 dust = uRelief ? texture2D(uImpact,vUv+vec2(0.28,0.)) : vec4(0.5);
+    vec3 east = normalize(vEast);
+    vec3 north = normalize(cross(n,east));
+    float relief = 0.67 * (1.0 - 0.86*(capN+capS));
+    litNormal = normalize(n + relief * ((dust.g-0.5)*east+(dust.b-0.5)*north));
+    float slope = smoothstep(0.,0.39,0.7*dark + highland - 0.21*terr);
+    col = mix(col,vec3(0.32,0.23,0.18),0.52*slope*(1.-capN-capS));
+    col *= 0.96 + 0.24*fine + 0.15*erosion + 0.62*(dust.r-0.5);
+    col += vec3(0.05,0.065,0.069) * (1.-abs(p.y));
   #elif BODY_TYPE == 1
-    // 气态巨行星：湍流扭曲的纬向带纹 + 风暴
-    float turb = fbm(p*7.0 + vec3(uTime*0.004), 4);
-    float fineT = fbm(p*18.0 + turb, 3);
-    float lat = p.y + turb*0.035 + fineT*0.012;
-    if(uId > 4.5 && uId < 5.5){
-      // 木星：奶油/赭褐交替条带 + 灰蓝极区 + 大红斑椭圆涡旋
-      float b1 = sin(lat*23.0 + 0.4)*0.5 + 0.5;
-      float b2 = sin(lat*47.0 + 1.7)*0.5 + 0.5;
-      float b3 = sin(lat*95.0 + 0.9)*0.5 + 0.5;
-      vec3 cream = vec3(0.93, 0.84, 0.68);
-      vec3 ochre = vec3(0.74, 0.46, 0.23);
-      vec3 rust  = vec3(0.60, 0.32, 0.17);
-      vec3 zone = mix(ochre, cream, smoothstep(0.25, 0.78, b1));
-      zone = mix(zone, rust, b2*0.30);
-      zone = mix(zone, cream, b3*0.14);
-      float beltDark = smoothstep(0.35, 0.9, sin(lat*12.0 + 0.6)*0.5 + 0.5);
-      zone *= 1.0 - 0.16*beltDark;
-      float pole = smoothstep(0.62, 0.96, abs(p.y));
-      zone = mix(zone, vec3(0.42, 0.44, 0.50), pole*0.62);
-      float lon = atan(p.z, p.x);
-      float dLon = abs(lon - (-0.55));
-      float dLat = abs(p.y - (-0.35));
-      float oval = (1.0 - smoothstep(0.05, 0.20, dLat + dLon*0.10)) * (1.0 - smoothstep(0.25, 0.52, dLon));
-      float swirl = 0.5 + 0.5*sin(atan(p.y + 0.35, (lon + 0.55)*0.35)*6.0 + dLat*38.0);
-      vec3 grs = mix(vec3(0.70, 0.26, 0.14), vec3(0.88, 0.44, 0.24), swirl*0.5 + 0.2);
-      zone = mix(zone, grs, oval*0.92);
-      col = zone * (0.86 + 0.22*turb + 0.06*fineT);
-    } else if(uId > 5.5 && uId < 6.5){
-      // 土星：柔和金赭条带 + 北极六边形急流暗环
-      float b1 = sin(lat*17.0 + 0.3)*0.5 + 0.5;
-      float b2 = sin(lat*37.0 + 1.1)*0.5 + 0.5;
-      vec3 pale = vec3(0.93, 0.86, 0.70);
-      vec3 gold = vec3(0.80, 0.67, 0.44);
-      vec3 tanC = vec3(0.68, 0.54, 0.34);
-      col = mix(tanC, gold, b1*0.65 + 0.20);
-      col = mix(col, pale, smoothstep(0.35, 0.9, b2)*0.42);
-      float pole = smoothstep(0.70, 0.97, abs(p.y));
-      col = mix(col, vec3(0.55, 0.58, 0.60), pole*0.55);
-      float ang = atan(p.z, p.x)*6.0;
-      float hexd = length(vec2(cos(ang)*0.50, (p.y - 0.93)*2.4));
-      float hex = smoothstep(0.88, 0.95, p.y) * (1.0 - smoothstep(0.30, 0.62, hexd));
-      col = mix(col, vec3(0.44, 0.50, 0.57), hex*0.42);
-      col *= 0.90 + 0.16*turb;
+    // 纬向急流与沿纬线延伸的缕状云。用不同宽度和深度的云带代替等距条纹。
+    float J = uId < 5.5 ? 1. : 0.;
+    float lon = atan(p.z,p.x);
+    vec2 storm = vec2(atan(sin(lon + 0.55),cos(lon + 0.55)), p.y + 0.355);
+    vec2 oval = storm / vec2(0.154,0.084);
+    float r = length(oval);
+    float influence = J * (1. - smoothstep(0.88,2.75,r));
+    float jet = p.y + influence * tanh(27.*storm.y) * (0.092 - min(0.092,abs(storm.y)));
+    float drift = uTime * 0.00065;
+    float eddy = fbm(vec3(p.x*7.0,jet*19.,p.z*7.) + vec3(drift,1.9,2.7),4);
+    vec3 stream = vec3(p.x*15.,jet*58.,p.z*15.);
+    float folds = fbm(stream + 1.7*eddy,4);
+    float fine = fbm(1.97*stream + vec3(eddy,folds,eddy)*1.86,3);
+    float lat = jet + (0.011 + J*0.023) * eddy + (0.006 + 0.014*J)*folds + fine*0.005;
+    float lace = sin(lat*280. + folds*2.)*0.021 + sin(134.*lat + 4.*eddy)*0.026;
+    if (J > 0.5) {
+      vec3 white = vec3(0.93,0.879,0.79);
+      vec3 umber = vec3(0.625,0.38,0.25);
+      vec3 slate = vec3(0.41,0.455,0.50);
+      float neb = 1. - smoothstep(0.048,0.106,abs(lat - 0.213));
+      float seb = 1. - smoothstep(0.063,0.118,abs(lat + 0.234));
+      float belt = max(neb,seb);
+      float mid = smoothstep(0.33,0.40,abs(lat));
+      float polar = smoothstep(0.56,0.985,abs(lat));
+      float streak = 0.5 + 0.5*sin(lat*63. + 2.4*folds + sin(lat*34.));
+      vec3 equator = mix(white, vec3(0.94,0.755,0.53),0.29+0.26*sin(lat*26.)+eddy*0.35);
+      vec3 zones = mix(equator,umber,belt * (0.78 + 0.34*folds + 0.2*streak));
+      float edge = exp(-abs(abs(lat)-0.134-0.022*eddy)*62.);
+      zones = mix(zones,slate,edge * smoothstep(-0.52,0.38,folds+eddy)*0.9);
+      vec3 outer = mix(white,vec3(0.60,0.49,0.4),0.42+0.4*streak+eddy*0.25);
+      zones = mix(zones,outer,mid);
+      zones = mix(zones,slate,polar*0.76);
+      zones += (fine*0.10 + folds*0.11 + eddy*0.075 + lace) * vec3(0.9,1.,1.);
+      // 大红斑仅位于固定经度，随木星自转进入视野。内外反向卷曲，外缘有明亮云墙。
+      if (r < 2.8) {
+        float swirl = atan(oval.y,oval.x) + 3.6 * exp(-r*r*0.84);
+        float wave = fbm(vec3(cos(swirl)*r,sin(swirl)*r,3.)*4.7,4);
+        float dist = r + wave*0.105 + fine*0.037;
+        float wall = 1. - smoothstep(1.18,1.6,dist);
+        zones = mix(zones,white * (1.+wave*0.16),wall*0.95);
+        vec3 vortex = mix(vec3(0.72,0.24,0.10),vec3(0.95,0.52,0.29),0.34 + wave*0.47 + 0.19*sin(24.*dist));
+        zones = mix(zones,vortex,1.-smoothstep(0.86,1.09,dist));
+      }
+      col = zones * 0.971;
     } else {
-      float bands = sin(p.y*42.0 + turb*2.4 + uSeed);
-      float fine = sin(p.y*96.0 + turb*4.0)*0.5 + 0.5;
-      col = mix(uColor, uColor2, smoothstep(-0.7, 0.7, bands)*0.75 + fine*0.2);
-      col *= 0.82 + 0.25*turb;
-      col *= 1.0 - 0.25*smoothstep(0.55, 0.95, abs(p.y));
+      vec3 pale = vec3(0.955,0.868,0.7);
+      vec3 ochre = vec3(0.74,0.586,0.4);
+      float pole = smoothstep(0.54,0.98,abs(lat));
+      float broad = 0.32 + 0.15*sin(lat*15.+0.7) + 0.13*sin(lat*25.3+1.8);
+      float ribbon = 0.06*cos(lat*66.+0.8) + 0.065*sin(32.*lat+0.3);
+      col = mix(pale, ochre, broad+ribbon+smoothstep(0.12,0.28,abs(lat))*0.21);
+      col = mix(col, vec3(0.52,0.59,0.615), pole*0.73);
+      float hex = length(p.xz)*cos(mod(lon+PI/6.,PI/3.)-PI/6.);
+      if (p.y > 0.91) col *= 0.84+0.16*smoothstep(0.164,0.181,hex+0.018*folds);
+      col *= 0.98 + 0.063*eddy + 0.044*folds + 0.035*fine + 0.53*lace;
     }
   #elif BODY_TYPE == 2
     // 冰巨星
@@ -161,29 +187,45 @@ void main(){
       col *= 0.92 + 0.12*turb;
     }
   #else
-    // 岩石行星 / 卫星 / 矮行星 / 小行星：撞击坑 + 起伏 + 月海（月球用大尺度暗海与高地）
-    float crater = ridged(p*13.0 + uSeed, 6);
-    float rough = fbm(p*30.0, 5);
-    float h = crater*0.62 + rough*0.38;
-    col = uColor * (0.60 + 0.66*h);
-    col = mix(col, uColor2, smoothstep(0.58, 0.88, h)*0.8);
-    if(uId > 8.5 && uId < 9.5){
-      float mariaM = smoothstep(0.42, 0.68, fbm(p*1.8 + vec3(4.2, 1.3, 7.7), 4));
-      col = mix(col, vec3(0.31, 0.32, 0.35), mariaM*0.58);
-      col = mix(col, vec3(0.80, 0.79, 0.77), smoothstep(0.55, 0.90, h)*0.18);
-    } else {
-      float maria = smoothstep(0.48, 0.72, fbm(p*2.0 + vec3(uSeed*0.37), 4));
-      col *= 1.0 - maria*0.32;
+    // 反照率、撞击坑两方向坡度、月海四个通道。法线随天体旋转，坑壁阴影随太阳方向变化。
+    float large = fbm(p*3.3+uSeed,5);
+    float rough = fbm(p*35.0,4);
+    bool moon = uId > 8.5 && uId < 9.5;
+    vec2 coord = moon ? vUv : vUv + vec2(uSeed*0.19,0.);
+    vec4 surface = uRelief ? texture2D(uImpact,coord) : vec4(0.5,0.5,0.5,0.);
+    float maria = 0.;
+    if (moon && uRelief) {
+      float ridge = fbm(p*13. + large + 1.7,4);
+      vec2 delta = vec2(large+0.65*rough,ridge) * vec2(0.028,0.056);
+      float basin = texture2D(uImpact,vUv+delta).a;
+      // 古老熔岩原的边缘被山脊和溅射物打断，明暗不直接沿椭圆切换。
+      float lava = 0.73 * basin + (0.74*ridge+0.41*large+0.34*rough)*(0.66+basin*0.37);
+      maria = smoothstep(0.17,0.88,lava) * (0.86+0.11*rough);
     }
-    // 新鲜撞击坑的明亮辐射纹
-    float rays = smoothstep(0.68, 0.88, ridged(p*22.0 + uSeed*1.7, 4));
-    col += uColor * rays * 0.10;
+    float albedo = surface.r - 0.5;
+    vec3 east = normalize(vEast);
+    vec3 north = normalize(cross(n,east));
+    vec2 slopes = (surface.gb-vec2(0.502)) * (1.68 - 1.02*maria);
+    slopes *= 1.0 - smoothstep(0.993,1.0,abs(p.y));
+    litNormal = normalize(n + slopes.x*east + slopes.y*north);
+    if (moon) {
+      col = mix(vec3(0.765,0.749,0.738),vec3(0.344,0.354,0.367),maria);
+      col += (large*0.166 + rough*0.146 + albedo*1.52) * (1. - maria*0.34);
+      col *= 0.95 + 0.104*fbm(p*12.0+2.3,4);
+    } else {
+      col = mix(uColor,uColor2,clamp(0.22 + large*0.38 + rough*0.2,0.,1.));
+      col *= clamp(0.98 + large*0.46 + rough*0.28 + albedo,0.44,1.51);
+    }
   #endif
 
   float ndl = dot(n,l);
   float mu = clamp(dot(n,vdir),0.,1.);
   float day = pow(max(ndl,0.),0.54);
   float light = 0.035 + 1.1 * day;
+  #if BODY_TYPE == 0 || BODY_TYPE == 7
+    float terrain = pow(max(0.,dot(litNormal,l)),0.56);
+    light = 0.023 + smoothstep(-0.015,0.06,ndl) * (0.24*day+0.9*terrain);
+  #endif
   #if BODY_TYPE == 1
     // 太阳光线与环平面相交处决定土星本体上的环影。
     if (uId == 6. && abs(dot(l,uPole)) > 0.001) {

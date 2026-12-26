@@ -1,4 +1,4 @@
-// 地球定向：地固系（ECEF / Three 坐标：X=经度 0°、Y=北极、Z=西经 90°）→ 世界系（J2000 赤道 Y-up）
+// 天体定向。地球从地固系转换至世界系：地固系（ECEF / Three 坐标：X=经度 0°、Y=北极、Z=西经 90°）→ 世界系（J2000 赤道 Y-up）
 //
 // 精度链路：
 //   1) IAU 2006 岁差 + IAU 2000B 章动（astronomy-engine Rotation_EQD_EQJ）
@@ -47,3 +47,12 @@ export function earthQuatInv(jd) { compute(jd); return _qInv; }
 
 /** 判定缓存是否为指定 jd（调试/校验用） */
 export function earthOrientationJd() { return _jd; }
+
+// IAU 的 W 从天体赤道的升交点起算。+X 指向该点，+Y 沿北极，+Z 指向西方。
+// 与地球共用临时矩阵，结果写入调用者的四元数，不改动地球的定向缓存。
+export function orientPole(out, pole) {
+  _by.copy(pole);
+  _bx.set(pole.z, 0, -pole.x).normalize();
+  _bz.crossVectors(_bx, _by);
+  return out.setFromRotationMatrix(_m.makeBasis(_bx, _by, _bz));
+}
