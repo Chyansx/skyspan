@@ -1,4 +1,5 @@
 import './ui/style.css';
+import './ui/mobile.css';
 import { loadElevation } from './core/elevationLoader.js';
 
 const boot = document.getElementById('boot');

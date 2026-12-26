@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { SolarScene } from '../render/SolarScene.js';
 import { EarthDetail, EARTH_R, SHELL, earthFrame, dirEarth } from '../render/EarthDetail.js';
 import { UI } from '../ui/UI.js';
+import { paintPortraits } from '../ui/bodyRail.js';
 import { AU, OBLIQUITY } from '../data/constants.js';
 import { BODY_BY_ID } from '../data/bodies.js';
 import { LAYERS, LayerManager } from '../data/layers.js';
@@ -12,7 +13,7 @@ import { earthQuat, earthQuatInv } from './orientation.js';
 import { helioPositionOf } from './ephemeris.js';
 import { elevationAt, elevationLabel, primeRelief } from './terrain.js';
 
-import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, portraitPose } from './viewState.js';
+import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, portraitLayout, portraitPose } from './viewState.js';
 // 影响地球二维贴图内容的地表图层：仅这些图层切换时才需重建球面细节窗口
 const EARTH_LAYER_IDS = new Set(['coast', 'rivers', 'ice', 'roads', 'urban', 'graticule', 'elevation', 'dayNight', 'cities', 'places', 'clouds']);
 
@@ -73,8 +74,6 @@ export class App {
     this.probe = null;        // 近地地表光标探针读数
     this.probePin = null;     // 单击钉住的地表探针（屏幕坐标）
     this._pendingCity = null; // 搜索城市/地名：先飞到地球近景再落入目标
-    this._hintShown = false;
-    this._isTouch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
     this.reduceMotion = REDUCE_MOTION;
     this._probeTimer = 0;
     this._probeDir = new THREE.Vector3();
@@ -94,7 +93,21 @@ export class App {
     this._hudSolarJd = NaN; this._hudSolar = null;
 
     this.ui = new UI({
+      bodies: this.solar.bodies,
       onLevel: (k) => this.gotoLevel(k),
+      onZoom: factor => this.earthBlend ? this.zoomGlobe(factor) : this.zoom(1 / factor),
+      onRecenter: () => this.recenter(),
+      onCapture: () => this.saveImage(),
+      getViewName: () => this.earthBlend
+        ? '地表 · ' + document.getElementById('h-geo').textContent.split(' · ')[0]
+        : document.getElementById('ic-name').textContent,
+      getViewQuery: () => this.stableView(),
+      onRestoreView: params => {
+        this.setPlaying(false);
+        this.setReverse(false, true);
+        this.applyDeepLink(params);
+        this.ui.toast('已返回收藏的视角');
+      },
       onTimeScrub: (v) => this.scrubTime(v),
       onPlay: (on) => this.setPlaying(on),
       onSpeed: (s) => { this.speed = s; },
@@ -109,6 +122,7 @@ export class App {
       onStepDays: (d) => this.stepDays(d),
       onReverse: (on) => this.setReverse(on)
     });
+    paintPortraits(this.solar.earthTex.image, this.solar.weather.image);
     this.ui.setSpeedActive(this.speed);
     this.ui.setPlaying(false);
     this.applyAllLayers();
@@ -153,7 +167,7 @@ export class App {
     this.cam.target.copy(rec.root.position);
     const { min, max } = this.zoomLimits();
     const d = num('dist', pose.distance);
-    this._portrait = !params.has('dist') && id !== 'sun' && view !== 'surface';
+    this._portrait = !params.has('dist') && !level && view !== 'surface';
     this.cam.distance = Math.max(min, Math.min(max, d > 0 ? d : pose.distance));
     this.cam.yaw = wrapAngle(num('yaw', pose.yaw));
     this.cam.pitch = Math.max(-1.45, Math.min(1.45, num('pitch', pose.pitch)));
@@ -172,6 +186,11 @@ export class App {
     this.updateHUD();
   }
 
+  stableView() {
+    return this.camTrace || this.surf.trace || this.earthBlend !== this.surfBlend
+      ? null : encodeView(this).toString();
+  }
+
   buildShareURL() {
     const url = new URL(location.href);
     url.hash = '';
@@ -180,6 +199,7 @@ export class App {
   }
 
   shareView() {
+    if (!this.stableView()) { this.ui.toast('镜头到达后就可以分享'); return; }
     const url = this.buildShareURL();
     // 即使浏览器拒绝剪贴板，地址栏和手动复制框中的链接也必须是当前视角。
     try { history.replaceState(null, '', url); } catch { /* 本地文件可能限制历史记录 */ }
@@ -205,19 +225,50 @@ export class App {
     this.ui.toast(days > 0 ? '时间 +1 天' : '时间 −1 天');
   }
 
-  setReverse(on) {
+  setReverse(on, silent = false) {
     this.reverse = !!on;
     this.ui.setReverse(!!on);
     if (on && !this.playing) this.setPlaying(true);
-    this.ui.toast(on ? '时间倒放' : '时间正放');
+    if (!silent) this.ui.toast(on ? '时间倒放' : '时间正放');
+  }
+
+  recenter() {
+    if (this.earthBlend > 0.5) {
+      this.cancelMotion();
+      this.surf.tilt = this.surf.heading = 0;
+      this.ui.toast('已朝北俯视');
+    } else this.focus(this.focusId);
+  }
+
+  // 在渲染的同一任务内读取画布，无需常驻 preserveDrawingBuffer，也不会把浮层写进图片。
+  saveImage() {
+    if (this.solar.renderer.getContext().isContextLost()) {
+      this.ui.toast('画面恢复后再试');
+      return;
+    }
+    const body = this.earthBlend ? 'surface' : this.focusId;
+    const stamp = encodeView(this).get('t').slice(0,19).replaceAll(':','-');
+    this.solar.render();
+    this.sceneCanvas.toBlob(blob => {
+      if (!blob) { this.ui.toast('未能生成图片'); return; }
+      const link = document.createElement('a');
+      link.download = 'SkySpan-' + body + '-' + stamp + '.png';
+      link.href = URL.createObjectURL(blob);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      this.ui.toast('图片已生成');
+    }, 'image/png');
   }
 
   resize() {
     const w = innerWidth, h = innerHeight;
     this.solar.resize(w, h);
-    if (this._portrait && !this.camTrace && !this.earthBlend) {
+    this.frame = portraitLayout(w, h);
+    if (this._portrait && !this.earthBlend) {
       const rec = this.solar.bodies.get(this.focusId);
-      this.cam.distance = portraitPose(rec.body, rec.root.position, w, h).distance;
+      const pose = portraitPose(rec.body, rec.root.position, w, h);
+      if (this.camTrace) this.camTrace.to.distance = pose.distance;
+      else this.cam.distance = pose.distance;
     }
     this.detail.invalidate();
   }
@@ -304,7 +355,9 @@ export class App {
       e.preventDefault();
       if (this.earthBlend > 0.5) {
         this.zoomGlobe(2.4, e.clientX, e.clientY);
-      } else if (!this.pickAt(e.clientX, e.clientY)) {
+      } else if (!this.camTrace && this.bodyAt(e.clientX, e.clientY) === this.focusId) {
+        this.zoom(0.64);
+      } else if (!this.camTrace && !this.pickAt(e.clientX, e.clientY)) {
         this.zoom(0.55);
       }
     });
@@ -382,7 +435,7 @@ export class App {
         return;
       }
       if (!this.pointer.down || (e.pointerId != null && this.pointer.id != null && e.pointerId !== this.pointer.id)) return;
-      const wasClick = this.pointer.moved < 6;
+      const wasClick = this.pointer.button === 0 && this.pointer.moved < 6;
       const idle = performance.now() - (this.panVel.t || 0);
       if (this.pointer.moved < 6 || idle > 90) { this.panVel.x = 0; this.panVel.y = 0; }
       this.pointer.down = false;
@@ -442,6 +495,7 @@ export class App {
       const tag = e.target?.tagName;
       const k = e.key.toLowerCase();
       if (e.key === 'Escape') {
+        if (this.ui.immersive) { this.ui.setImmersive(false); e.preventDefault(); return; }
         // 先关闭浮层面板/搜索建议；否则返回上一层
         if (this.ui.closeTopPanel && this.ui.closeTopPanel()) { e.preventDefault(); return; }
         if (this.earthBlend > 0.5) this.exitSurface(); else this.gotoLevel('solar');
@@ -449,9 +503,12 @@ export class App {
       }
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || e.target?.isContentEditable) return;
       if (tag === 'BUTTON' && (k === 'enter' || k === ' ')) return;
+      if (this.ui.activePanel && !['j','u'].includes(k)) return;
+      if (e.repeat && [' ','u','f','r','j','c','t','enter'].includes(k)) return;
       this.keys.add(k);
       if (e.key === ' ') { e.preventDefault(); this.setPlaying(!this.playing); }
-      else if (k === 'f') this.focus(this.focusId);
+      else if (k === 'f') this.recenter();
+      else if (k === 'p' && !e.repeat) this.saveImage();
       else if (k === 'r') { this.resetView(); }
       else if (k === '+' || k === '=') { if (this.earthBlend > 0.5) this.zoomGlobe(1.25); else this.zoom(0.8); }
       else if (k === '-') { if (this.earthBlend > 0.5) this.zoomGlobe(0.8); else this.zoom(1.25); }
@@ -464,7 +521,7 @@ export class App {
         else this.focusCenter();
       }
       else if (k === 'c') {
-        if (this.focusId === 'earth' && this.earthBlend < 0.5 && this.cam.distance < 3.2e7) this.enterSurface();
+        this.gotoLevel('surface');
       } else if (/^[0-9]$/.test(k)) this.focusByDigit(k);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
@@ -506,7 +563,6 @@ export class App {
     const { min, max } = this.zoomLimits();
     const base = this.cam.distTarget != null ? this.cam.distTarget : this.cam.distance;
     this.cam.distTarget = Math.max(min, Math.min(max, base * f));
-    this.syncEarth();
     // 焦点天体在地球附近时，平滑缩放过程中越界在 updateZoomInertia 中进入近地视图
     if (this.focusId === 'earth' && this.earthBlend < 0.5 && this.cam.distTarget < ENTER_DIST && this.cam.distance < ENTER_DIST) {
       this.enterSurface();
@@ -534,7 +590,7 @@ export class App {
     if (Math.abs(target - base) < 1e-6) return;
     c.zoomTarget = target;
     if (px != null && py != null) { c.anchorX = px; c.anchorY = py; }
-    else if (c.anchorX == null) { c.anchorX = innerWidth / 2; c.anchorY = innerHeight / 2; }
+    else { c.anchorX = innerWidth / 2; c.anchorY = innerHeight / 2; }
     c.trace = null;
   }
 
@@ -596,7 +652,7 @@ export class App {
     let d = lon - c.lon;
     while (d > 180) d -= 360;
     while (d < -180) d += 360;
-    const z0 = c.zoomTarget != null ? c.zoomTarget : c.zoom;
+    const z0 = c.zoom;
     c.zoomTarget = null;
     const l0 = Math.log(z0), l1 = Math.log(zoom);
     // 从最小缩放（已是最远全景）放大时不再先拉远，避免中途跌出 ZOOM_MIN；其余大跨度放大带拉远弧线
@@ -632,8 +688,10 @@ export class App {
   // 避免地月/行星间跳转时近景已飞走、下一个天体还没有进入视野。
   flyToCam(target, pose, dur, followId) {
     const from = { ...this.cam, target: this.cam.target.clone() };
+    // 正在播放时起点也要跟随原天体；若中途改道，则从当下镜头继续。
+    const source = [...this.solar.bodies.values()].find(b => b.root.position.equals(from.target));
     this.camTrace = {
-      from, to: pose, followId, t: 0, dur: this.reduceMotion ? 0.12 : dur,
+      from, to: pose, followId, source, t: 0, dur: this.reduceMotion ? 0.12 : dur,
       span: from.target.distanceTo(target)
     };
   }
@@ -646,7 +704,9 @@ export class App {
     const t = tr.t;
     const e = t * t * (3 - 2 * t);
     const dest = this.solar.bodies.get(followId).root.position;
-    const peak = Math.max(from.distance, to.distance, tr.span * 1.65);
+    if (tr.source) from.target.copy(tr.source.root.position);
+    const span = tr.source ? from.target.distanceTo(dest) : tr.span;
+    const peak = Math.max(from.distance, to.distance, span * 1.65);
     const a = Math.log(peak / from.distance);
     const b = Math.log(peak / to.distance);
     const split = a / (a + b || 1);
@@ -667,13 +727,6 @@ export class App {
     if (t === 1) {
       this.camTrace = null;
       this.cam.yaw = to.yaw;
-    }
-  }
-
-  /** 依据「聚焦地球 + 距离」自动进入近地球面视图（球体，不切换成平面图） */
-  syncEarth() {
-    if (this.focusId === 'earth' && this.earthBlend < 0.5 && this.cam.distance < ENTER_DIST) {
-      this.enterSurface();
     }
   }
 
@@ -714,35 +767,6 @@ export class App {
     this.ui.setInfo(BODY_BY_ID.earth);
     this.ui.setActiveLevel('surface');
     this.probePin = null; this.probe = null; this.ui.setProbe(null);
-    // 目标地此刻若处于夜间，提示用户如何切到白昼；首次进入地表时补充手势提示
-    const sunAlt = this._localSunAlt(lon, lat);
-    const night = sunAlt != null && sunAlt < -4;
-    if (night) this.ui.toast('当地此刻处于夜间 · 按 T 回当前时刻，或播放/拖动时间轴查看白昼', 4200);
-    else this.ui.toast('地球近地视图 · 球面矢量细节');
-    if (!this._hintShown) {
-      this._hintShown = true;
-      clearTimeout(this._tiltHintTimer);
-      this._tiltHintTimer = setTimeout(() => {
-        if (this.earthBlend > 0.5) {
-          this.ui.toast(this._isTouch
-            ? '双指拖动可倾斜视角看地平线 · 双指缩放 · 轻触地表钉住探针'
-            : '右键或 Shift+拖拽可倾斜视角看地平线 · 单击地表钉住探针', 4600);
-        }
-      }, night ? 4400 : 2700);
-    }
-  }
-
-  /** 目标点当前太阳高度角（度）：用于夜间提示 */
-  _localSunAlt(lon, lat) {
-    try {
-      const earthV = helioPositionOf('earth', this.jd);
-      if (!earthV) return null;
-      const ss = subsolarPoint({ x: -earthV.x, y: -earthV.y, z: -earthV.z }, this.jd);
-      if (!ss) return null;
-      const la = lat * DEG, dec = ss.lat * DEG, dLon = (lon - ss.lon) * DEG;
-      const v = Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(dLon);
-      return Math.asin(Math.max(-1, Math.min(1, v))) / DEG;
-    } catch { return null; }
   }
 
   exitSurface() {
@@ -754,7 +778,9 @@ export class App {
     // 轨道相机对准当前星下点，进出无缝衔接（地固经纬度经完整地球定向转到世界方向）
     const wd = dirEarth(c.lon, c.lat, this._nadTmp).applyQuaternion(earthQuat(this.jd));
     this.cam.target.copy(earthPos);
-    this.cam.distance = EARTH_R + alt;
+    const home = portraitPose(BODY_BY_ID.earth, earthPos, innerWidth, innerHeight);
+    this.cam.distance = Math.max(home.distance, EARTH_R + alt);
+    this._portrait = true;
     this.cam.yaw = Math.atan2(wd.x, wd.z);
     this.cam.pitch = Math.max(-1.45, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, wd.y)))));
     this.camTrace = null;
@@ -767,34 +793,39 @@ export class App {
     this._pendingCity = null;
     this.ui.setActiveLevel('earth');
     this.ui.setInfo(BODY_BY_ID.earth);
-    clearTimeout(this._tiltHintTimer);
   }
 
-  pickAt(px, py) {
+  /** 同一拾取规则用于鼠标、触摸与键盘，不让被图层隐藏或相机背后的天体拦截操作。 */
+  bodyAt(px, py, tolerance = 22, exact = true) {
+    if (this.surfBlend > 0.002) return null;
     const cam = this.solar.camera;
-    const ndc = new THREE.Vector2((px / innerWidth) * 2 - 1, -(py / innerHeight) * 2 + 1);
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(ndc, cam);
+    const p = this._ltmp;
     const meshes = [];
-    for (const [, rec] of this.solar.bodies) if (rec.root.visible) meshes.push(rec.mesh);
-    const hits = raycaster.intersectObjects(meshes, false);
-    if (hits.length) {
-      const body = hits[0].object.userData.body;
-      if (body) { this.focus(body.id); return true; }
-    }
-    // 兜底：最近投影点（容差 22px），便于点中小天体
-    let best = null, bestD = 22;
-    const p = new THREE.Vector3();
+    let best = null, bestD = tolerance;
     for (const [id, rec] of this.solar.bodies) {
-      if (!rec.root.visible) continue;
+      if (!rec.root.visible || (!rec.mesh.visible && !rec.glow?.visible && !this.ui.labelVisible(id))) continue;
       p.copy(rec.root.position).project(cam);
-      if (p.z > 1) continue;
-      const x = (p.x * 0.5 + 0.5) * innerWidth, y = (-p.y * 0.5 + 0.5) * innerHeight;
+      if (p.z > 1 || p.z < -1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1) continue;
+      if (exact && rec.mesh.visible) meshes.push(rec.mesh);
+      const x = (p.x * 0.5 + 0.5) * innerWidth;
+      const y = (-p.y * 0.5 + 0.5) * innerHeight;
       const d = Math.hypot(x - px, y - py);
       if (d < bestD) { bestD = d; best = id; }
     }
-    if (best) { this.focus(best); return true; }
-    return false;
+    if (meshes.length) {
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera({x: px / innerWidth * 2 - 1, y: 1 - py / innerHeight * 2}, cam);
+      const hit = ray.intersectObjects(meshes, false)[0];
+      if (hit) return hit.object.userData.body.id;
+    }
+    return best;
+  }
+
+  pickAt(px, py) {
+    const id = this.bodyAt(px, py);
+    if (!id) return false;
+    if (id !== this.focusId || this.cam.distance / BODY_BY_ID[id].radius > 20) this.focus(id);
+    return true;
   }
 
   cancelMotion() {
@@ -830,6 +861,9 @@ export class App {
   gotoLevel(key) {
     if (key === 'surface') {
       if (this.earthBlend > 0.5) return;
+      this.layers.set('planets', true);
+      this.layers.set('elevation', true);
+      this.layers.set('places', true);
       if (this.focusId === 'earth' && !this.camTrace && this.cam.distance < 5e7) {
         const nad = this.orbitNadir();
         this.enterSurface(nad.lon, nad.lat, 9);
@@ -876,6 +910,8 @@ export class App {
     if (item.kind === 'body') this.focus(item.data.id);
     else {
       const { lon, lat } = item.data;
+      this.layers.set(item.kind === 'place' ? 'places' : 'cities', true);
+      this.layers.set('elevation', true);
       this.flyToSurface({ lon, lat, zoom: item.kind === 'place' ? 60 : 120 });
     }
   }
@@ -1177,10 +1213,27 @@ export class App {
 
   updateCamera() {
     const b = this.surfBlend;
-    if (b >= 0.999) { this.updateGlobeCamera(); return; }
-    if (b <= 0.001) { this.updateOrbitCamera(); return; }
-    this.updateBlendCamera(b);
-    this.applyEarthFade(b);
+    if (b >= 0.999) this.updateGlobeCamera();
+    else if (b <= 0.001) this.updateOrbitCamera();
+    else { this.updateBlendCamera(b); this.applyEarthFade(b); }
+
+    // 保持镜头光轴指向天体，通过偏轴投影为左侧简介和下方导航留白。
+    // 地表和全景使用居中投影，鼠标射线、星下点、球面覆盖仍共用同一几何。
+    const c = this.solar.camera;
+    const w = innerWidth, h = innerHeight;
+    const ratio = this.cam.distance / BODY_BY_ID[this.focusId].radius;
+    const framing = (1 - b) * (1 - THREE.MathUtils.smoothstep(ratio, 10, 45))
+                  * THREE.MathUtils.smoothstep(ratio, 1.45, 3.2);
+    const side = this.layers.get('uiInfo') && !this.ui.infoClosed;
+    const dx = this.ui.immersive ? 0 : framing * (side ? this.frame.dx : 0);
+    const dy = this.ui.immersive ? 0 : framing * (this.layers.get('uiLevels') ? this.frame.dy : 0);
+    if (dx || dy) {
+      const v = c.view;
+      if (!v?.enabled || v.offsetX !== -dx || v.offsetY !== -dy || v.width !== w || v.height !== h) {
+        c.setViewOffset(w, h, -dx, -dy, w, h);
+      }
+    } else if (c.view?.enabled) c.clearViewOffset();
+    c.updateMatrixWorld();
   }
 
   /** 基础球与云层按过渡系数淡出/淡入（补丁透明度反向同步） */
@@ -1209,7 +1262,7 @@ export class App {
   updateHUD() {
     const d = this.cam.distance;
     const logD = Math.log10(d);
-    const fov = 2 * d * Math.tan(24 * Math.PI / 180);
+    const fov = 2 * d * Math.tan(24 * DEG) * innerWidth / innerHeight;
     const surface = this.surfBlend > 0.5;
 
     let levelKey;
@@ -1223,7 +1276,7 @@ export class App {
     if (surface) levelName = '地球地表';
     else if (levelKey === 'earth') levelName = '地球';
     else if (levelKey) levelName = LEVELS[levelKey].name;
-    else levelName = '行星近景';
+    else levelName = this.solar.bodies.get(this.focusId)?.isMoon ? '卫星近景' : this.focusId === 'sun' ? '恒星近景' : '天体近景';
 
     let geo = '';
     let mppSurf = 0;
@@ -1232,8 +1285,8 @@ export class App {
       const alt = Math.max(30, GLOBE_K / c.zoom - SHELL);
       const mpp = 2 * alt * Math.tan(24 * Math.PI / 180) / innerHeight;
       mppSurf = mpp;
-      const lonNorm = ((c.lon + 540) % 360) - 180;
-      const mppTxt = mpp >= 1000 ? `${(mpp / 1000).toFixed(mpp >= 100 ? 0 : 1)} km/px` : `${mpp.toFixed(mpp >= 10 ? 0 : 1)} m/px`;
+      const lonNorm = wrapLongitude(c.lon);
+      const mppTxt = mpp >= 1000 ? `${(mpp / 1000).toFixed(mpp >= 10000 ? 0 : 1)} km/px` : `${mpp.toFixed(mpp >= 10 ? 0 : 1)} m/px`;
       // 当地视太阳时 + 太阳高度角（真实时刻）
       let solar = '';
       if (this.jd != null) {
@@ -1271,7 +1324,7 @@ export class App {
     this.ui.setRefine(surface && this.detail.busyState);
 
     // 信息卡实时距离
-    if (!this.ui.infoClosed && this.layers.get('uiInfo')) {
+    if (this.layers.get('uiInfo')) {
       const rec = this.solar.bodies.get(this.focusId);
       if (rec) {
         const p = rec.root.position;
@@ -1288,7 +1341,10 @@ export class App {
           const phase = this.moonPhase();
           if (phase) live += ` · ${phase}`;
         }
-        this.ui.setInfoLive(live);
+        const origin = rec.isMoon ? this.solar.bodies.get(rec.body.parent) : null;
+        const distance = origin ? p.distanceTo(origin.root.position) : this.focusId === 'sun' ? earthP.length() : p.length();
+        const label = origin ? '距' + origin.body.name : this.focusId === 'sun' ? '距地球' : '距太阳';
+        this.ui.setInfoLive(live, label, fmtDistance(distance), this.jd);
       }
     }
   }
@@ -1332,7 +1388,7 @@ export class App {
 
     for (const [id, rec] of this.solar.bodies) {
       const t = rec.body.type;
-      if (this.cam.distance < 4e9 && !rec.isMoon && id !== this.focusId && !rec.mesh.visible) continue;
+      if (this.cam.distance < 4e9 && id !== this.focusId && rec.body.parent !== this.focusId) continue;
       const isMoon = !!rec.isMoon;
       if (isMoon) {
         if (!this.layers.get('moons') || logD > 9.4) continue;
@@ -1354,7 +1410,9 @@ export class App {
       if (!this.camTrace && this.cam.distance < radius * 28) {
         if (isFocus) continue;
         const limb = radius / Math.sqrt(this.cam.distance ** 2 - radius ** 2) / Math.tan(24 * DEG);
-        if (Math.hypot(v.x * cam.aspect, v.y) <= limb && -camSpace.z > this.cam.distance) continue;
+        const ox = cam.view?.enabled ? 2 * cam.view.offsetX / innerWidth : 0;
+        const oy = cam.view?.enabled ? 2 * cam.view.offsetY / innerHeight : 0;
+        if (Math.hypot((v.x + ox) * cam.aspect, v.y - oy) <= limb && -camSpace.z > this.cam.distance) continue;
       }
       items.push({
         id,
@@ -1367,11 +1425,12 @@ export class App {
       });
     }
     // 标签防重叠：按优先级（太阳→行星→矮行星→小行星→彗星→卫星）保留，焦点始终保留
+    items.sort((a,b) => Number(b.id === this.focusId) - Number(a.id === this.focusId));
     const placed = [];
     const filtered = [];
     for (const it of items) {
       const isFocus = it.id === this.focusId;
-      if (!isFocus && placed.some(p => Math.abs(p.y - it.y) < 20 && Math.abs(p.x - it.x) < 74)) continue;
+      if (!isFocus && placed.some(p => Math.abs(p.y - it.y) < 27 && Math.abs(p.x - it.x) < 84)) continue;
       placed.push(it);
       filtered.push(it);
     }
@@ -1380,19 +1439,8 @@ export class App {
 
   /** 键盘 Enter：聚焦画面中心附近最近的天体（120 px 内） */
   focusCenter() {
-    const cam = this.solar.camera;
-    const p = new THREE.Vector3();
-    let best = null, bestD = 120;
-    const cx = innerWidth / 2, cy = innerHeight / 2;
-    for (const [id, rec] of this.solar.bodies) {
-      if (!rec.root.visible) continue;
-      p.copy(rec.root.position).project(cam);
-      if (p.z > 1) continue;
-      const x = (p.x * 0.5 + 0.5) * innerWidth, y = (-p.y * 0.5 + 0.5) * innerHeight;
-      const d = Math.hypot(x - cx, y - cy);
-      if (d < bestD) { bestD = d; best = id; }
-    }
-    if (best) this.focus(best);
+    const id = this.bodyAt(innerWidth/2, innerHeight/2, 120);
+    if (id) this.focus(id);
   }
 
   /** 数字键快捷聚焦：0 太阳 1-8 行星（水金地火木土天海） 9 地球 */
@@ -1410,19 +1458,11 @@ export class App {
       return;
     }
     if (this.pointer.down) { this.ui.setHover(null); this.sceneCanvas.style.cursor = 'grabbing'; return; }
-    const cam = this.solar.camera;
-    let best = null, bestD = 24;
-    const p = this._hv || (this._hv = new THREE.Vector3());
-    for (const [id, rec] of this.solar.bodies) {
-      if (!rec.root.visible) continue;
-      p.copy(rec.root.position).project(cam);
-      if (p.z > 1) continue;
-      const x = (p.x * 0.5 + 0.5) * innerWidth, y = (-p.y * 0.5 + 0.5) * innerHeight;
-      const d = Math.hypot(x - this.pointerHoverX, y - this.pointerHoverY);
-      if (d < bestD) { bestD = d; best = { id, x, y }; }
-    }
-    this.sceneCanvas.style.cursor = best ? 'pointer' : '';
-    this.ui.setHover(best ? { name: this.solar.bodies.get(best.id).body.name, x: best.x, y: best.y } : null);
+    const id = this.hoverOnCanvas && !this.camTrace && !this.ui.activePanel
+      ? this.bodyAt(this.pointerHoverX, this.pointerHoverY, 22, false) : null;
+    const show = id && (id !== this.focusId || this.cam.distance > BODY_BY_ID[id].radius * 20);
+    this.sceneCanvas.style.cursor = show ? 'pointer' : '';
+    this.ui.setHover(show ? { name: BODY_BY_ID[id].name, x: this.pointerHoverX, y: this.pointerHoverY } : null);
   }
 
   getTime() { return this.jd; }

@@ -19,6 +19,21 @@ export function readTime(params, fallback) {
   return raw?.trim() && Number.isFinite(+raw) ? clampTime(+raw) : fallback;
 }
 
+// 与界面的断点共用一套留白。竖屏给工具和时间轴留空间，矮横屏把工具摆在天体两侧。
+export function portraitLayout(w, h) {
+  const landscape = h <= 540 && w > h;
+  const side = w > 960 && h > 540;
+  const phone = w <= 720;
+  const top = landscape ? 51 : phone ? 106 : h <= 740 ? 67 : 80;
+  const bottom = landscape ? 118 : phone ? (h <= 660 ? 178 : 230) : side ? (h <= 740 ? 151 : 176) : 197;
+  return {
+    dx: side ? Math.min(156, w * 0.077) : 0,
+    dy: (top - bottom) / 2,
+    width: w * (side ? 0.556 : landscape ? 0.51 : phone ? 0.87 : 0.78),
+    height: Math.max(h * 0.36, Math.min(h * 0.72, h - top - bottom))
+  };
+}
+
 // 目标由真实星历决定。改变拍摄角度使日夜交界和行星环可见，不旋转光源。
 // 球的投影半径为 R / sqrt(d² - R²)，竖屏另按环外径和屏宽约束取景。
 export function portraitPose(body, position, width, height) {
@@ -27,12 +42,12 @@ export function portraitPose(body, position, width, height) {
   const sunPitch = Math.atan2(-y, Math.hypot(x, z));
   let yaw = sunYaw + 48 * DEG;
   let pitch = 0.18 + sunPitch * 0.3;
-  const aspect = width / Math.max(1, height);
+  const frame = portraitLayout(width, height);
   if (body.id === 'sun') { yaw = 0.55; pitch = 0.19; }
   if (body.id === 'saturn') pitch = sunPitch < -0.15 ? -0.44 : 0.46;
   if (body.id === 'uranus') pitch = 0.36;
-  const extent = body.ring ? 2.35 : 1;
-  const fill = Math.min(body.ring ? 0.44 : 0.675, aspect * (width <= 760 ? 0.86 : 0.64) / extent);
+  const extent = body.ring ? 2.43 : 1;
+  const fill = Math.min(frame.width / extent, frame.height * (body.ring ? 0.65 : 1)) / height;
   const distance = body.radius * Math.hypot(1, 1 / (fill * Math.tan(24 * DEG)));
   return { yaw: wrapAngle(yaw), pitch, distance };
 }

@@ -1,12 +1,18 @@
-// UI 层：顶部栏（品牌/搜索/尺度仪表）、左侧层级轨、右侧信息卡、底部时间轴、图层抽屉、帮助面板
+// 视图控制：输入、浮层、时间轴、天体资料与场景标注。
 import { ALL_BODIES, MOONS } from '../data/bodies.js';
 import { CITIES, FEATURE_LABELS } from '../data/coastlines.js';
 import { dateFromJD } from '../core/astro.js';
 import { MIN_JD, MAX_JD } from '../core/viewState.js';
 import { LAYERS, LAYER_GROUPS } from '../data/layers.js';
 
-const el = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+import { ICONS } from './icons.js';
+import { shell } from './shell.js';
+import { TYPE_LABEL, escapeText as esc, bodyLinks, selectExploreTab } from './explore.js';
+import { ViewLibrary } from './library.js';
+import { OrbitMap } from './orbitMap.js';
+
+const el = id => document.getElementById(id);
+
 const norm = (s) => String(s || '').toLowerCase().replace(/[\s'’\-·.]/g, '');
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -23,20 +29,6 @@ const PY_BODY = {
   halley: 'haleyuixing', encke: 'enkekuixing', '67p': 'chuliumofu gelaximengke', moon: 'yueliang yueqiu'
 };
 
-const ICONS = {
-  logo: `<svg viewBox="0 0 28 28" fill="none"><circle cx="14" cy="14" r="4.2" fill="currentColor"/><ellipse cx="14" cy="14" rx="11.5" ry="5.2" stroke="currentColor" stroke-width="1.4" transform="rotate(-24 14 14)"/><circle cx="23.4" cy="9.4" r="2" fill="currentColor"/></svg>`,
-  search: `<svg viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.5"/><path d="M10.6 10.6L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
-  layers: `<svg viewBox="0 0 16 16" fill="none"><path d="M8 1.8L14.2 5 8 8.2 1.8 5 8 1.8Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M2.2 8.2L8 11.2l5.8-3M2.2 11.2L8 14.2l5.8-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  play: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 2.6v10.8L13 8 4.5 2.6Z"/></svg>`,
-  pause: `<svg viewBox="0 0 16 16" fill="currentColor"><rect x="3.4" y="2.6" width="3.2" height="10.8" rx="1"/><rect x="9.4" y="2.6" width="3.2" height="10.8" rx="1"/></svg>`,
-  back: `<svg viewBox="0 0 16 16" fill="none"><path d="M9.5 3L4.5 8l5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  share: `<svg viewBox="0 0 16 16" fill="none"><circle cx="12" cy="3.4" r="2" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="8" r="2" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12.6" r="2" stroke="currentColor" stroke-width="1.4"/><path d="M5.8 7.1l4.4-2.6M5.8 8.9l4.4 2.6" stroke="currentColor" stroke-width="1.3"/></svg>`,
-  close: `<svg viewBox="0 0 16 16" fill="none"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`
-};
-
-const TYPE_LABEL = {
-  star: '恒星', planet: '行星', dwarf: '矮行星', minor: '小行星', comet: '彗星', moon: '卫星'
-};
 const FEATURE_KIND = { ocean: '海洋', land: '大洲/岛屿', feature: '地貌' };
 
 const SUP = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '-': '⁻', '+': '⁺' };
@@ -81,8 +73,13 @@ const HELP_ROWS = [
   ['T', '回到当前时刻'],
   ['J', '打开时间跳转（日期输入 / 倒放 / ±1 天）'],
   ['U', '复制当前视角分享链接'],
-  ['R', '复位视角'],
-  ['C', '进入地球近地'],
+  ['B', '收藏当前视角 / 查看收藏'],
+  ['P', '将当前画面保存为 PNG'],
+  ['H', '隐藏或显示界面'],
+  ['地表单击', '查看海拔或水深，再点读数可复制'],
+  ['轨道小图', '切换到对应的行星轨道视图'],
+  ['R', '返回太阳系全景'],
+  ['C', '进入地球地表'],
   ['L', '图层与筛选'],
   ['/', '搜索天体 · 城市 · 地名'],
   ['0–9', '聚焦太阳与行星'],
@@ -101,153 +98,27 @@ export class UI {
     this.scrubbing = false;
     this._uiInfoOn = true;
     this._lastInfo = null;
-    // 信息卡折叠偏好：记忆上次选择；首次访问移动端默认收起以免遮挡场景
-    const saved = store.get('skyspan.infoClosed');
-    this.infoClosed = saved === '1' || (saved == null && typeof innerWidth !== 'undefined' && innerWidth <= 760);
+    this.compact = matchMedia('(max-width: 960px), (max-height: 540px)');
+    this.searchCompact = matchMedia('(max-width: 720px)');
+    this.desktopClosed = store.get('skyspan.infoClosed') === '1';
+    this.infoClosed = this.compact.matches || this.desktopClosed;
     this.build();
+    this.compact.addEventListener('change', () => {
+      this.infoClosed = this.compact.matches || this._hud?.surface || this.desktopClosed;
+      this._syncRestore();
+    });
+    this.searchCompact.addEventListener('change', () => this.closeSearch());
   }
 
   build() {
     const root = el('ui-root');
-    root.innerHTML = `
-      <header id="topbar">
-        <div id="brand" class="glass">
-          <div class="logo">${ICONS.logo}</div>
-          <div class="brand-text">
-            <h1>SKY<em>SPAN</em></h1>
-            <p>代码绘制 · 零外部素材 · 真实轨道</p>
-          </div>
-        </div>
-
-        <div id="search-wrap">
-          <div id="search" class="glass" role="search">
-            <span class="s-icon">${ICONS.search}</span>
-            <input id="q" placeholder="搜索天体 · 城市 · 地名" autocomplete="off" spellcheck="false"
-              role="combobox" aria-label="搜索天体、城市或地名" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest" />
-            <button id="q-clear" type="button" title="清空搜索" aria-label="清空搜索">${ICONS.close}</button>
-            <kbd aria-hidden="true">/</kbd>
-          </div>
-          <div id="suggest" class="glass" role="listbox" aria-label="搜索建议"></div>
-        </div>
-
-        <div id="top-right">
-          <span id="refine-badge" aria-hidden="true" title="地表细节正在逐帧细化"><i></i>细化中</span>
-          <div id="hud" class="glass">
-            <div class="hud-cell h-level" data-id="level"><span class="k">层级</span><span class="v" id="h-level">太阳系</span></div>
-            <div class="hud-cell h-fov" data-id="fov"><span class="k">视场</span><span class="v" id="h-fov">—</span></div>
-            <div class="hud-cell h-target" data-id="target"><span class="k">目标</span><span class="v" id="h-target">太阳</span></div>
-            <div class="hud-cell h-geo" data-id="geo" id="h-geo-cell"><span class="k">坐标</span><span class="v" id="h-geo">—</span></div>
-          </div>
-          <button id="share-btn" class="glass icon-btn" type="button" title="复制当前视角链接 (U)" aria-label="复制当前视角链接">${ICONS.share}<span>分享</span></button>
-          <button id="layer-btn" class="glass icon-btn" type="button" title="图层与筛选 (L)" aria-label="图层与筛选" aria-expanded="false" aria-controls="layer-panel">
-            ${ICONS.layers}<span>图层</span>
-          </button>
-        </div>
-      </header>
-
-      <div id="scale-progress" aria-hidden="true"><div id="scale-thumb"></div></div>
-
-      <nav id="levels" class="glass" aria-label="尺度层级">
-        <button class="lv" type="button" data-level="solar"><span class="dot"></span><span>太阳系</span></button>
-        <button class="lv" type="button" data-level="outer"><span class="dot"></span><span>外行星</span></button>
-        <button class="lv" type="button" data-level="inner"><span class="dot"></span><span>内行星</span></button>
-        <button class="lv" type="button" data-level="earth"><span class="dot"></span><span>地球</span></button>
-        <button class="lv" type="button" data-level="surface"><span class="dot"></span><span>地表</span></button>
-      </nav>
-
-      <aside id="info-card" class="glass" aria-label="天体信息">
-        <div class="ic-top">
-          <span class="ic-badge" id="ic-badge">恒星</span>
-          <button class="ic-close" id="ic-close" type="button" title="收起信息卡" aria-label="收起信息卡">${ICONS.close}</button>
-        </div>
-        <h2 id="ic-name">太阳</h2>
-        <div class="ic-en" id="ic-en">Sun</div>
-        <p class="ic-desc" id="ic-desc"></p>
-        <div class="ic-stats" id="ic-stats"></div>
-        <div class="ic-live" id="ic-live"></div>
-      </aside>
-      <button id="ic-restore" class="glass" type="button" title="显示信息卡" aria-controls="info-card">查看详情</button>
-
-      <button id="exit-surface" class="glass" type="button">${ICONS.back}<span>返回太空</span></button>
-
-      <footer id="timeline" class="glass" aria-label="时间控制">
-        <div class="tl-row">
-          <button id="tl-play" class="tl-main" type="button" title="播放 / 暂停 (空格)" aria-label="播放时间" aria-pressed="false"></button>
-          <button class="tl-date" id="tl-date-btn" type="button" title="点击跳转日期时间 (J)" aria-haspopup="dialog" aria-expanded="false" aria-controls="tl-pop">
-            <span id="tl-date">—</span>
-            <small id="tl-speed-label">已暂停</small>
-          </button>
-          <div class="tl-slider">
-            <input type="range" id="time-range" min="0" max="1000" value="0" aria-label="时间轴（2000–2100）" />
-            <div class="tl-ticks" aria-hidden="true"><span>2000</span><span>2025</span><span>2050</span><span>2075</span><span>2100</span></div>
-          </div>
-          <select id="speed-select" aria-label="时间流速"></select>
-          <div id="speed" role="group" aria-label="时间流速">
-            <button type="button" data-s="1">实时</button>
-            <button type="button" data-s="60">1分/秒</button>
-            <button type="button" data-s="3600">1时/秒</button>
-            <button type="button" data-s="86400">1天/秒</button>
-            <button type="button" data-s="2592000">1月/秒</button>
-            <button type="button" data-s="31536000">1年/秒</button>
-          </div>
-          <button id="tl-now" type="button" title="跳回当前时刻 (T)">现在</button>
-        </div>
-      </footer>
-
-      <div id="tl-pop" class="glass" role="dialog" aria-label="时间跳转" aria-hidden="true">
-        <div class="tp-head">
-          <div><b>时间跳转</b><small>UTC 时刻 · 范围 2000–2100</small></div>
-          <button id="tp-close" class="ic-close" type="button" aria-label="关闭时间跳转">${ICONS.close}</button>
-        </div>
-        <div class="tp-row">
-          <input type="datetime-local" id="tl-jump" step="60" aria-label="跳转到 UTC 日期时间" />
-          <button id="tp-apply" type="button">跳转</button>
-        </div>
-        <div class="tp-row tp-actions">
-          <button id="tl-prev" type="button" title="提前 1 天">−1 天</button>
-          <button id="tl-next" type="button" title="推后 1 天">+1 天</button>
-          <button id="tl-rev" type="button" aria-pressed="false" title="时间倒放">倒放</button>
-          <button id="tl-now2" type="button">现在</button>
-        </div>
-      </div>
-
-      <button id="help" class="glass" type="button" title="快捷键与操作说明 (?)" aria-label="快捷键与操作说明" aria-expanded="false" aria-controls="help-panel">?</button>
-      <div id="help-panel" class="glass" role="dialog" aria-label="快捷键与操作说明">
-        <div class="hp-head">
-          <div><b>快捷键与操作</b><small>鼠标 / 触屏均可</small></div>
-          <button id="hp-close" class="ic-close" type="button" aria-label="关闭帮助">${ICONS.close}</button>
-        </div>
-        <div class="hp-grid">
-          ${HELP_ROWS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('')}
-        </div>
-      </div>
-
-      <div id="layer-panel" class="glass" role="dialog" aria-label="图层与筛选" aria-hidden="true">
-        <div class="lp-top">
-          <div class="lp-head">
-            <div><b>图层与筛选</b><small>所有信息可独立隐藏</small></div>
-            <button id="lp-close" class="ic-close" type="button" title="关闭" aria-label="关闭图层面板">${ICONS.close}</button>
-          </div>
-          <div class="lp-actions">
-            <button id="lp-min" type="button" title="恢复默认精简图层">恢复精简</button>
-            <button id="lp-all" type="button" title="显示全部图层">全部显示</button>
-          </div>
-        </div>
-        <div id="lp-body"></div>
-      </div>
-
-      <div id="labels"></div>
-      <div id="hover-tip" role="tooltip"></div>
-      <div id="probe-pin" aria-hidden="true"></div>
-      <div id="surface-probe"></div>
-      <div id="toast" role="status" aria-live="polite"></div>
-      <dialog id="copy-dialog" class="glass" aria-label="手动复制">
-        <form method="dialog">
-          <div class="hp-head"><b>请手动复制</b><button class="ic-close" aria-label="关闭">${ICONS.close}</button></div>
-          <textarea id="copy-value" readonly aria-label="需要复制的文本"></textarea>
-        </form>
-      </dialog>
-    `;
+    root.innerHTML = shell(HELP_ROWS);
+    this.orbitMap = new OrbitMap(el('orbit-map'), this.h.bodies, this.h.onLevel);
+    this.library = new ViewLibrary(this.h, msg => this.toast(msg), () => this.closeTopPanel());
+    this.bindPanels(root);
+    this.bindNavigation(root);
+    el('day-back').onclick = () => this.h.onStepDays(-1);
+    el('day-next').onclick = () => this.h.onStepDays(1);
 
     // 「现在」按钮
     el('tl-now').onclick = () => this.h.onNow && this.h.onNow();
@@ -256,29 +127,18 @@ export class UI {
     // 分享视角
     el('share-btn').onclick = () => this.h.onShare && this.h.onShare();
 
-    // 时间跳转弹层
-    el('tl-date-btn').onclick = () => {
-      if (el('tl-pop').classList.contains('open')) this.closeTimePop(); else this.openTimePop();
+    const jump = () => {
+      const value = el('tl-jump').value;
+      if (value) this.h.onTimeJump(value);
+      else { this.toast('请输入完整的日期和时间'); el('tl-jump').focus(); }
     };
-    el('tp-close').onclick = () => this.closeTimePop();
-    el('tp-apply').onclick = () => {
-      const v = el('tl-jump').value;
-      if (v && this.h.onTimeJump) this.h.onTimeJump(v);
-    };
-    el('tl-jump').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); const v = el('tl-jump').value; if (v && this.h.onTimeJump) this.h.onTimeJump(v); }
+    el('tp-apply').onclick = jump;
+    el('tl-jump').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); jump(); }
     });
-    el('tl-prev').onclick = () => this.h.onStepDays && this.h.onStepDays(-1);
-    el('tl-next').onclick = () => this.h.onStepDays && this.h.onStepDays(1);
-    el('tl-rev').onclick = () => this.h.onReverse && this.h.onReverse(!this.reverse);
-    el('tl-pop').addEventListener('keydown', (e) => {
-      if (e.key !== 'Tab') return;
-      const f = [...el('tl-pop').querySelectorAll('button, input')].filter(n => !n.disabled && n.offsetParent !== null);
-      if (!f.length) return;
-      const first = f[0], last = f[f.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    });
+    el('tl-prev').onclick = () => this.h.onStepDays(-1);
+    el('tl-next').onclick = () => this.h.onStepDays(1);
+    el('tl-rev').onclick = () => this.h.onReverse(!this.reverse);
 
     // 图层面板
     const lpBody = el('lp-body');
@@ -299,70 +159,38 @@ export class UI {
         lpBody.appendChild(row);
       }
     }
-    const panel = el('layer-panel');
-    el('layer-btn').onclick = () => {
-      if (panel.classList.contains('open')) this.closePanel(); else this.openPanel();
-    };
-    el('lp-close').onclick = () => this.closePanel();
-    el('lp-min').onclick = () => this.h.onLayersPreset && this.h.onLayersPreset('min');
-    el('lp-all').onclick = () => this.h.onLayersPreset && this.h.onLayersPreset('all');
-    // 面板内 Tab 焦点圈定
-    panel.addEventListener('keydown', (e) => {
-      if (e.key !== 'Tab') return;
-      const f = [...panel.querySelectorAll('button, input[type="checkbox"]')].filter(n => !n.disabled);
-      if (!f.length) return;
-      const first = f[0], last = f[f.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    });
-
-    // 帮助面板
-    el('help').onclick = () => this.toggleHelp();
-    el('hp-close').onclick = () => this.closeHelp();
-
-    // 层级导航
-    el('levels').querySelectorAll('.lv').forEach(d => {
-      d.onclick = () => this.h.onLevel && this.h.onLevel(d.dataset.level);
-    });
+    el('lp-min').onclick = () => this.h.onLayersPreset('min');
+    el('lp-all').onclick = () => this.h.onLayersPreset('all');
 
     // 时间轴
     const range = el('time-range');
     range.addEventListener('pointerdown', () => { this.scrubbing = true; });
-    range.addEventListener('pointerup', () => { this.scrubbing = false; });
-    range.addEventListener('change', () => { this.scrubbing = false; });
-    range.addEventListener('pointercancel', () => { this.scrubbing = false; });
-    range.oninput = () => this.h.onTimeScrub && this.h.onTimeScrub(+range.value / 1000);
+    const finishScrub = () => {
+      this.scrubbing = false;
+      this._lastJD = null;
+    };
+    for (const type of ['change','pointerup','pointercancel','lostpointercapture']) range.addEventListener(type, finishScrub);
+    range.oninput = () => this.h.onTimeScrub && this.h.onTimeScrub(+range.value / +range.max);
     el('tl-play').onclick = () => this.h.onPlay && this.h.onPlay(!this.playing);
     const speedSel = el('speed-select');
-    speedSel.innerHTML = [...el('speed').querySelectorAll('button')]
-      .map(b => `<option value="${b.dataset.s}">${b.textContent}</option>`).join('');
     speedSel.onchange = () => {
       const s = +speedSel.value;
       this.setSpeedActive(s);
       this.h.onSpeed && this.h.onSpeed(s);
     };
-    el('speed').onclick = (e) => {
-      const b = e.target.closest('button'); if (!b) return;
-      this.setSpeedActive(+b.dataset.s);
-      this.h.onSpeed && this.h.onSpeed(+b.dataset.s);
-    };
-    this.setSpeedActive(1);
-
     // 返回太空 / 信息卡折叠与恢复
     el('exit-surface').onclick = () => this.h.onExitSurface && this.h.onExitSurface();
-    const persistInfo = () => store.set('skyspan.infoClosed', this.infoClosed ? '1' : '0');
     el('ic-close').onclick = () => {
       this.infoClosed = true;
-      persistInfo();
-      el('info-card').classList.remove('open');
+      if (!this.compact.matches && !this._hud?.surface) {
+        this.desktopClosed = true;
+        store.set('skyspan.infoClosed', '1');
+      }
       this._syncRestore();
     };
-    el('ic-restore').onclick = () => {
-      this.infoClosed = false;
-      persistInfo();
-      if (this._lastInfo) this.setInfo(this._lastInfo.body, this._lastInfo.extra);
-      else this._syncRestore();
-    };
+    el('ic-restore').onclick = () => this.restoreInfo();
+    el('hide-ui').onclick = () => this.setImmersive(true);
+    el('show-ui').onclick = () => this.setImmersive(false);
 
     // 标签点击/键盘聚焦
     const labels = el('labels');
@@ -402,8 +230,12 @@ export class UI {
       ...FEATURE_LABELS.map(f => ({ name: f.name, en: f.en || '', py: f.py || '', kind: 'place', kindLabel: FEATURE_KIND[f.type] || '地名', sub: '', data: f }))
     ];
     const q = el('q');
+    el('search-toggle').onclick = () => {
+      if (this.searchOpen()) this.closeSearch();
+      else this.focusSearch();
+    };
     q.oninput = () => this.showSuggest(q.value.trim());
-    q.onfocus = () => this.showSuggest(q.value.trim());
+    q.onfocus = () => { if (this.activePanel) this.closeTopPanel(false); this.showSuggest(q.value.trim()); };
     q.onkeydown = (e) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -418,36 +250,104 @@ export class UI {
         if (item) this.pick(item);
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        el('suggest').classList.remove('open');
-        q.setAttribute('aria-expanded', 'false');
-        this.suggestIndex = -1;
+        this.closeSearch();
         q.blur();
       }
     };
     el('q-clear').onclick = () => { q.value = ''; q.focus(); this.showSuggest(''); };
 
-    // 点击面板/搜索外部关闭浮层
-    document.addEventListener('pointerdown', (e) => {
-      if (panel.classList.contains('open') && !panel.contains(e.target) && !el('layer-btn').contains(e.target)) this.closePanel(false);
-      const hp = el('help-panel');
-      if (hp.classList.contains('open') && !hp.contains(e.target) && !el('help').contains(e.target)) this.closeHelp();
-      const tp = el('tl-pop');
-      if (tp.classList.contains('open') && !tp.contains(e.target) && !el('tl-date-btn').contains(e.target)) this.closeTimePop();
-      if (!el('search-wrap').contains(e.target)) {
-        el('suggest').classList.remove('open');
-        q.setAttribute('aria-expanded', 'false');
+    window.addEventListener('keydown', e => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || el('copy-dialog').open) return;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'h' && !e.repeat) { e.preventDefault(); this.setImmersive(!this.immersive); }
+      if (this.immersive) return;
+      if (key === '/') { e.preventDefault(); this.focusSearch(); }
+      else if (key === '?' || key === 'f1') { e.preventDefault(); this.togglePanel('help'); }
+      else if (key === 'l') { e.preventDefault(); this.togglePanel('layer-btn'); }
+      else if (key === 'b') { e.preventDefault(); this.togglePanel('library-btn'); }
+    });
+  }
+
+  bindPanels(root) {
+    for (const button of root.querySelectorAll('button[aria-controls]')) {
+      if (el(button.getAttribute('aria-controls'))?.matches('.panel') && button.id !== 'all-bodies') {
+        button.onclick = () => this.togglePanel(button.id);
+      }
+    }
+    for (const close of root.querySelectorAll('[data-close]')) close.onclick = () => this.closeTopPanel();
+    document.addEventListener('pointerdown', e => {
+      const panel = this.activePanel;
+      if (panel && !panel.contains(e.target) && !this.trigger.contains(e.target)) this.closeTopPanel(false);
+      if (!el('search-wrap').contains(e.target)) this.closeSearch();
+    });
+    root.addEventListener('keydown', e => {
+      const panel = this.activePanel;
+      if (e.key !== 'Tab' || !panel) return;
+      const options = [...panel.querySelectorAll('button, input, select')].filter(n => !n.disabled && n.offsetWidth);
+      const first = options[0], last = options.at(-1);
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+      if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+    });
+  }
+
+  bindNavigation(root) {
+    root.addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const { body, level, go, tab, place } = btn.dataset;
+      if (tab) { selectExploreTab(tab); return; }
+      if (body || go || level) {
+        this.closeTopPanel(false);
+        this.clearSelection();
+        if (level) this.h.onLevel(level);
+        else this.h.onLabelClick(body || go);
+      }
+      if (place) {
+        this.closeTopPanel(false);
+        const item = this.items.find(x => x.name === place);
+        if (item) this.pick(item);
       }
     });
-
-    // 全局快捷键：/ 搜索，L 图层，? 帮助
-    window.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || el('copy-dialog').open) return;
-      const tag = e.target && e.target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === '/') { e.preventDefault(); q.focus(); q.select(); }
-      else if (e.key === '?' || e.key === 'F1') { e.preventDefault(); this.toggleHelp(); }
-      else if (e.key.toLowerCase() === 'l') { e.preventDefault(); if (panel.classList.contains('open')) this.closePanel(); else this.openPanel(); }
+    el('all-bodies').onclick = () => this.openExplorer('objects', 'all-bodies');
+    el('places-btn').onclick = () => this.openExplorer('places', 'places-btn');
+    el('primary-action').onclick = el('compact-action').onclick = () => {
+      const body = this._lastInfo.body;
+      if (this._hud?.surface) this.openExplorer('places', 'primary-action');
+      else if (body.id === 'earth') this.h.onLevel('surface');
+      else if (body.parent) this.h.onLabelClick(body.parent);
+      else if (this._overview()) this.h.onLevel('earth');
+      else if (MOONS.some(m => m.parent === body.id)) {
+        this.openExplorer('satellites', this.infoClosed ? 'compact-action' : 'primary-action');
+        const first = MOONS.find(m => m.parent === body.id);
+        const list = el('explore-panel').querySelector('[data-page="satellites"]');
+        const section = list.querySelector('[data-go="' + first.id + '"]').parentElement.previousElementSibling;
+        section.scrollIntoView({ block: 'start' });
+      } else this.h.onLevel('solar');
+    };
+    el('zoom-in').onclick = () => this.h.onZoom(1.45);
+    el('zoom-out').onclick = () => this.h.onZoom(1 / 1.45);
+    el('recenter').onclick = () => this.h.onRecenter();
+    el('capture').onclick = () => this.h.onCapture();
+    const full = el('full-screen');
+    full.hidden = !document.fullscreenEnabled;
+    full.onclick = async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+      } catch { this.toast('当前浏览器无法进入全屏'); }
+    };
+    document.addEventListener('fullscreenchange', () => {
+      full.innerHTML = document.fullscreenElement ? ICONS.shrink : ICONS.screen;
+      full.title = document.fullscreenElement ? '退出全屏' : '全屏';
+      full.setAttribute('aria-label', full.title);
     });
+    const rail = el('rail-scroll');
+    rail.addEventListener('wheel', e => {
+      if (rail.scrollWidth <= rail.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      rail.scrollLeft += e.deltaY;
+    }, {passive: false});
   }
 
   async copyText(value, message) {
@@ -466,60 +366,92 @@ export class UI {
     }
   }
 
+  setImmersive(enabled) {
+    this.closeTopPanel(false);
+    this.closeSearch();
+    this.immersive = enabled;
+    el('ui-root').classList.toggle('immersive', enabled);
+    el('scene').focus({ preventScroll: true });
+  }
+
+  searchOpen() {
+    return el('search-wrap').classList.contains('expanded');
+  }
+
+  focusSearch() {
+    if (this.searchCompact.matches) {
+      el('search-wrap').classList.add('expanded');
+      el('search-toggle').setAttribute('aria-expanded','true');
+      el('search-toggle').innerHTML = ICONS.back;
+      el('search-toggle').setAttribute('aria-label','关闭搜索');
+    }
+    el('q').focus();
+    el('q').select();
+  }
+
   // ---------- 浮层面板 ----------
-  openPanel() {
-    const panel = el('layer-panel');
-    if (panel.classList.contains('open')) return;
-    this.closeHelp();
-    this._panelPrevFocus = document.activeElement;
-    panel.classList.add('open');
+  openExplorer(tab, trigger) {
+    this.showPanel('explore-panel', trigger);
+    selectExploreTab(tab);
+  }
+
+  togglePanel(id) {
+    const panelId = el(id).getAttribute('aria-controls');
+    if (this.immersive) this.setImmersive(false);
+    if (this.activePanel?.id === panelId) { this.closeTopPanel(); return; }
+    if (panelId === 'tl-pop') { this.openTimePop(); return; }
+    if (panelId === 'library') this.library.open();
+    this.showPanel(panelId, id);
+  }
+
+  showPanel(id, trigger) {
+    this.closeTopPanel(false);
+    this.closeSearch();
+    if (this.immersive) this.setImmersive(false);
+    const panel = el(id);
+    this.activePanel = panel;
+    this.trigger = el(trigger);
+    this.trigger.setAttribute('aria-expanded', 'true');
     panel.setAttribute('aria-hidden', 'false');
-    el('layer-btn').setAttribute('aria-expanded', 'true');
-    const f = panel.querySelector('button, input');
-    if (f) setTimeout(() => { if (panel.classList.contains('open')) f.focus({ preventScroll: true }); }, 60);
+    panel.classList.add('open');
+    if (panel.querySelector('.panel-body')) panel.querySelector('.panel-body').scrollTop = 0;
+    const focus = id === 'tl-pop' ? el('tl-jump') : panel.querySelector('button');
+    focus?.focus({ preventScroll: true });
   }
 
-  closePanel(restore = true) {
-    const panel = el('layer-panel');
-    if (!panel.classList.contains('open')) return;
-    panel.classList.remove('open');
-    panel.setAttribute('aria-hidden', 'true');
-    el('layer-btn').setAttribute('aria-expanded', 'false');
-    if (restore) {
-      const prev = this._panelPrevFocus;
-      const target = prev && prev !== document.body && prev.focus ? prev : el('layer-btn');
-      target.focus({ preventScroll: true });
+  closeSearch() {
+    if (this.searchOpen()) {
+      el('search-wrap').classList.remove('expanded');
+      el('search-toggle').setAttribute('aria-expanded','false');
+      el('search-toggle').innerHTML = ICONS.search;
+      el('search-toggle').setAttribute('aria-label','搜索');
     }
+    el('suggest').classList.remove('open');
+    el('q').setAttribute('aria-expanded', 'false');
+    el('q').removeAttribute('aria-activedescendant');
+    this.suggestIndex = -1;
   }
 
-  toggleHelp() {
-    const hp = el('help-panel');
-    if (hp.classList.contains('open')) this.closeHelp();
-    else {
-      this.closePanel(false);
-      hp.classList.add('open');
-      el('help').setAttribute('aria-expanded', 'true');
-    }
+  clearSelection() {
+    this.closeSearch();
+    el('q').value = '';
+    this.showSuggest('');
   }
 
-  closeHelp() {
-    const hp = el('help-panel');
-    if (!hp || !hp.classList.contains('open')) return;
-    hp.classList.remove('open');
-    el('help').setAttribute('aria-expanded', 'false');
-  }
-
-  /** Esc：优先关闭最上层浮层；返回 true 表示已处理 */
-  closeTopPanel() {
-    if (el('tl-pop').classList.contains('open')) { this.closeTimePop(); return true; }
-    if (el('help-panel').classList.contains('open')) { this.closeHelp(); return true; }
-    if (el('layer-panel').classList.contains('open')) { this.closePanel(); return true; }
-    if (el('suggest').classList.contains('open')) {
-      el('suggest').classList.remove('open');
-      el('q').setAttribute('aria-expanded', 'false');
+  closeTopPanel(restore = true) {
+    const panel = this.activePanel;
+    if (!panel) {
+      if (!this.searchOpen() && !el('suggest').classList.contains('open')) return false;
+      this.closeSearch();
       return true;
     }
-    return false;
+    this.trigger.setAttribute('aria-expanded', 'false');
+    if (restore) this.trigger.focus({ preventScroll: true });
+    else if (panel.contains(document.activeElement)) document.activeElement.blur();
+    panel.classList.remove('open');
+    panel.setAttribute('aria-hidden', 'true');
+    this.activePanel = this.trigger = null;
+    return true;
   }
 
   // ---------- 搜索 ----------
@@ -603,16 +535,9 @@ export class UI {
   }
 
   pick(item) {
-    el('suggest').classList.remove('open');
-    const q = el('q');
-    q.value = item.name;
-    q.setAttribute('aria-expanded', 'false');
-    q.removeAttribute('aria-activedescendant');
-    el('q-clear').hidden = false;
-    el('search').classList.add('has-text');
-    q.blur();
-    this.suggestIndex = -1;
-    this.h.onSearch && this.h.onSearch(item);
+    el('q').blur();
+    this.clearSelection();
+    this.h.onSearch(item);
   }
 
   // ---------- 时间 ----------
@@ -624,9 +549,13 @@ export class UI {
     const txt = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}  ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
     if (txt !== this._timeTxt) { this._timeTxt = txt; el('tl-date').textContent = txt; }
     if (!this.scrubbing) {
-      const val = Math.round(Math.max(0, Math.min(1, (jd - MIN_JD) / (MAX_JD - MIN_JD))) * 1000);
-      if (val !== this._rangeVal) { this._rangeVal = val; el('time-range').value = val; }
+      const range = el('time-range');
+      const val = Math.round(Math.max(0, Math.min(1, (jd - MIN_JD) / (MAX_JD - MIN_JD))) * range.max);
+      if (val !== +range.value) range.value = val;
     }
+    const range = el('time-range');
+    range.style.setProperty('--progress', (100 * range.value / range.max) + '%');
+    range.setAttribute('aria-valuetext', txt);
   }
 
   setPlaying(on) {
@@ -640,15 +569,9 @@ export class UI {
   }
 
   setSpeedActive(s) {
-    el('speed').querySelectorAll('button').forEach(b => {
-      const on = +b.dataset.s === s;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
     const sel = el('speed-select');
-    if (sel && sel.value !== String(s)) sel.value = String(s);
-    const b = el('speed').querySelector(`button[data-s="${s}"]`);
-    this.speedLabel = b ? b.textContent : '';
+    sel.value = String(s);
+    this.speedLabel = sel.selectedOptions[0]?.textContent || '';
     this.updateSpeedLabel();
   }
 
@@ -660,31 +583,13 @@ export class UI {
 
   // ---------- 时间跳转弹层 / 倒放 / 信息卡展开 ----------
   openTimePop() {
-    const pop = el('tl-pop');
-    if (!pop) return;
-    this.closeTimePop(true);
-    const inp = el('tl-jump');
-    if (inp) {
-      const d = dateFromJD(this._lastJD != null ? this._lastJD : 2451545.0);
-      const p = (n) => String(n).padStart(2, '0');
-      inp.value = `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
-    }
-    pop.classList.add('open');
-    pop.setAttribute('aria-hidden', 'false');
-    el('tl-date-btn').setAttribute('aria-expanded', 'true');
-    setTimeout(() => { if (inp && pop.classList.contains('open')) { try { inp.focus(); } catch {} } }, 30);
+    const d = dateFromJD(this._lastJD ?? MIN_JD);
+    el('tl-jump').value = d.toISOString().slice(0,16);
+    this.showPanel('tl-pop', 'tl-date-btn');
   }
 
-  closeTimePop(silent = false) {
-    const pop = el('tl-pop');
-    if (!pop || !pop.classList.contains('open')) return;
-    pop.classList.remove('open');
-    pop.setAttribute('aria-hidden', 'true');
-    const b = el('tl-date-btn');
-    if (b) {
-      b.setAttribute('aria-expanded', 'false');
-      if (!silent) { try { b.focus(); } catch {} }
-    }
+  closeTimePop() {
+    if (this.activePanel?.id === 'tl-pop') this.closeTopPanel();
   }
 
   setReverse(on) {
@@ -696,9 +601,11 @@ export class UI {
 
   restoreInfo() {
     this.infoClosed = false;
-    store.set('skyspan.infoClosed', '0');
-    if (this._lastInfo) this.setInfo(this._lastInfo.body, this._lastInfo.extra);
-    else this._syncRestore();
+    if (!this.compact.matches && !this._hud?.surface) {
+      this.desktopClosed = false;
+      store.set('skyspan.infoClosed', '0');
+    }
+    this._syncRestore();
   }
 
   // ---------- HUD ----------
@@ -716,8 +623,19 @@ export class UI {
     }
     const frac = Math.max(0, Math.min(1, logFrac));
     const pct = Math.round(frac * 1000) / 10;
-    if (c.pct !== pct) { c.pct = pct; el('scale-thumb').style.left = pct + '%'; }
-    if (c.surface !== !!surface) { c.surface = !!surface; el('exit-surface').classList.toggle('show', !!surface); }
+    if (c.pct !== pct) { c.pct = pct; el('scale-thumb').style.top = pct + '%'; }
+    if (c.surface !== !!surface) {
+      c.surface = !!surface;
+      el('ui-root').classList.toggle('surface', !!surface);
+      this.infoClosed = this.compact.matches || surface || this.desktopClosed;
+      if (surface) el('surface-tools').append(el('ic-restore'));
+      else el('compact-info').prepend(el('ic-restore'));
+      this._syncRestore();
+      el('exit-surface').classList.toggle('show', !!surface);
+      el('recenter').title = surface ? '正北俯视 (F)' : '重新聚焦 (F)';
+      el('recenter').setAttribute('aria-label', el('recenter').title);
+    }
+    el('h-target').hidden = target === level || target === '太阳' || surface;
   }
 
   /** 地表细化状态指示（draft→full / 窗口重建 / 补丁计算中） */
@@ -734,6 +652,7 @@ export class UI {
   setActiveLevel(level) {
     if (this._activeLevel === level) return;
     this._activeLevel = level;
+    this.syncPresentation();
     el('levels').querySelectorAll('.lv').forEach(d => {
       const on = d.dataset.level === level;
       d.classList.toggle('active', on);
@@ -753,13 +672,14 @@ export class UI {
       this._syncRestore();
       return;
     }
-    if (id === 'uiHelp') {
-      node.style.display = on ? '' : 'none';
-      if (!on) this.closeHelp();
-      return;
+    if (id === 'uiHelp' && !on && this.activePanel?.id === 'help-panel') this.closeTopPanel(false);
+    if (id === 'uiLevels') {
+      el('body-rail').hidden = !on;
+      el('explore-btn').hidden = !on;
     }
+    el('ui-root').classList.toggle('off-' + id, !on);
     node.style.display = on ? '' : 'none';
-    if (id === 'uiTime') el('scale-progress').style.display = on ? '' : 'none';
+    if (id === 'uiHud') el('scale-progress').hidden = !on;
   }
 
   setLayerChecked(id, on) {
@@ -769,13 +689,48 @@ export class UI {
 
   // ---------- 信息卡 ----------
   _syncRestore() {
-    const btn = el('ic-restore');
-    if (!btn) return;
+    el('info-card').classList.toggle('open', !this.infoClosed && this._uiInfoOn);
     const show = this.infoClosed && this._uiInfoOn !== false && !!this._lastInfo;
-    btn.classList.toggle('show', show);
-    if (show) {
-      const nm = this._lastInfo.body && this._lastInfo.body.name;
-      btn.textContent = nm ? `查看 ${nm} 详情` : '查看详情';
+    el('compact-info').classList.toggle('show', show);
+    el('ic-restore').classList.toggle('show', show);
+    this.syncPresentation();
+  }
+
+  _overview() {
+    return this._lastInfo?.body.id === 'sun' && ['solar', 'inner', 'outer'].includes(this._activeLevel);
+  }
+
+  syncPresentation() {
+    if (!this._lastInfo) return;
+    const { body } = this._lastInfo;
+    const overview = this._overview();
+    const surface = this._hud?.surface;
+    const view = surface ? 'surface' : overview ? this._activeLevel : body.id;
+    if (this._presentation === view) return;
+    this._presentation = view;
+    el('ui-root').classList.toggle('overview', overview);
+    const names = {solar: '太阳系', inner: '内行星', outer: '外行星'};
+    const title = names[view] || body.name;
+    this.orbitMap.select(overview || surface ? null : body.id);
+    el('ic-name').textContent = title;
+    el('ic-name').classList.toggle('long', title.length > 4);
+    el('ic-en').textContent = ({solar: 'Solar System', inner: 'Inner planets', outer: 'Outer planets'})[view] || body.en;
+    const category = body.parent ? this._lastInfo.extra.parentName + '的卫星' : TYPE_LABEL[body.type];
+    const label = overview ? '以太阳为中心' : category;
+    el('ic-badge').textContent = label;
+    const action = surface ? '选择地点' : overview ? '回到地球' : body.id === 'earth' ? '探索地表'
+      : body.parent ? '前往母星' : MOONS.some(m => m.parent === body.id) ? '查看卫星' : '太阳系全景';
+    const icon = body.id === 'earth' ? ICONS.terrain : ICONS.orbit;
+    for (const id of ['primary-action','compact-action']) el(id).innerHTML = icon + action;
+    el('ic-restore').innerHTML = surface ? ICONS.info : `<strong>${esc(title)}</strong>${ICONS.next}`;
+    el('ic-restore').setAttribute('aria-label', '查看' + title + '详情');
+    const rail = el('rail-scroll');
+    for (const btn of el('body-rail').querySelectorAll('.body-choice')) {
+      const on = (!overview && btn.dataset.body === body.id) || (btn.id === 'overview' && overview);
+      btn.setAttribute('aria-pressed', String(on));
+      if (on && btn.parentElement === rail) {
+        rail.scrollTo({ left: btn.offsetLeft - (rail.clientWidth - btn.offsetWidth)/2, behavior: REDUCE ? 'instant' : 'smooth' });
+      }
     }
   }
 
@@ -784,11 +739,10 @@ export class UI {
     const prevKey = this._infoKey;
     const key = body.id || body.name;
     this._lastInfo = { body, extra };
-    el('ic-badge').textContent = TYPE_LABEL[body.type] || '天体';
-    el('ic-name').textContent = body.name;
-    el('ic-en').textContent = body.en || '';
-    el('ic-desc').textContent = body.desc || '';
-
+    el('detail-name').textContent = body.name;
+    el('detail-desc').textContent = body.desc;
+    const related = body.parent ? [ALL_BODIES.find(b => b.id === body.parent)] : MOONS.filter(m => m.parent === body.id);
+    el('related').innerHTML = related.length ? `<h3 class="section-title">${body.parent ? '母星' : '可探索的卫星'}</h3><div class="destinations">${bodyLinks(related)}</div>` : '';
     const rows = [];
     if (body.type === 'moon') {
       rows.push(['母星', extra.parentName || '—']);
@@ -812,6 +766,10 @@ export class UI {
     }
     el('ic-stats').innerHTML = rows.map(([k, v]) => `<div class="stat"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
     el('ic-live').textContent = '';
+    const period = body.period ? ['公转周期', fmtPeriod(body.period)] : ['自转周期', fmtRotation(body.rotation)];
+    const metrics = [['平均半径', fmtRadius(body.radius)], period];
+    el('ic-key').innerHTML = metrics.map(([k,v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('') +
+      '<div id="ic-distance"><span></span><b></b></div>';
     const card = el('info-card');
     if (this.infoClosed) {
       card.classList.remove('open');
@@ -827,7 +785,11 @@ export class UI {
     this._syncRestore();
   }
 
-  setInfoLive(text) {
+  setInfoLive(text, label, value, jd) {
+    this.orbitMap.draw(jd);
+    const line = el('ic-distance');
+    if (line.firstChild.textContent !== label) line.firstChild.textContent = label;
+    if (line.lastChild.textContent !== value) line.lastChild.textContent = value;
     const node = el('ic-live');
     if (node && node.textContent !== text) node.textContent = text;
   }
@@ -898,6 +860,11 @@ export class UI {
   }
 
   // ---------- 天体标签 ----------
+  labelVisible(id) {
+    const label = this.labelEls.get(id);
+    return !!label && !label.classList.contains('hide') && !this.immersive;
+  }
+
   updateLabels(items) {
     const layer = el('labels');
     const seen = new Set();

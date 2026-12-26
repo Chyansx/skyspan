@@ -1,0 +1,46 @@
+/* ============ 天体标签 ============ */
+#labels{position:absolute;inset:0;pointer-events:none;z-index:1;overflow:hidden}
+.label{position:absolute;top:0;left:0;display:flex;align-items:center;gap:5px;margin-top:-2px;padding:3px 8px 3px 8px;border-radius:11px;
+  font-size:13px;color:rgba(233,241,252,.96);text-shadow:0 1px 6px rgba(0,0,0,.95);white-space:nowrap;will-change:transform,opacity;opacity:.9;
+  transition:opacity .2s ease,background .15s ease,color .15s ease;pointer-events:auto;cursor:pointer;background:transparent;border:0}
+.label.hide{visibility:hidden;opacity:0 !important;pointer-events:none !important}
+.label:hover,.label:focus-visible{color:#fff;background:rgba(12,18,32,.62);text-shadow:none}
+.label i{width:4px;height:4px;border-radius:50%;background:currentColor;opacity:.75;flex:0 0 auto}
+.label.moon{font-size:11px;color:var(--dim)}
+.label.earth{color:var(--accent-2);font-weight:600}
+.label.sun{color:#ffc679;font-weight:600}
+.label.dwarf{color:#c3b3ff}
+.label.minor{color:#a9d8cf;font-size:11px}
+.label.comet{color:#9fe8ff;font-size:11px;font-style:italic}
+
+/* ============ 悬停提示 / 地表探针 / 钉点 ============ */
+#hover-tip{
+  position:fixed;z-index:3;pointer-events:none;padding:5px 11px;border-radius:8px;font-size:12.5px;color:var(--text);
+  background:rgba(10,16,28,.82);border:1px solid var(--stroke);
+  opacity:0;transform:translateY(4px);transition:opacity .15s ease,transform .15s ease;white-space:nowrap;
+}
+#hover-tip.show{opacity:1;transform:translateY(0)}
+#surface-probe{
+  position:fixed;z-index:3;left:0;top:0;transform:translate(-50%,-100%);pointer-events:none;padding:6px 11px;border-radius:9px;
+  font-size:11.5px;font-family:var(--mono);font-variant-numeric:tabular-nums;color:#ebf6ff;background:rgba(10,16,28,.86);
+  border:1px solid rgba(255,198,107,.28);white-space:nowrap;opacity:0;transition:opacity .14s ease,border-color .15s;
+}
+#surface-probe.show{opacity:1}
+#surface-probe.pinned{pointer-events:auto;cursor:pointer;border-color:rgba(109,184,255,.55);color:#d5e9ff}
+#surface-probe.pinned:hover{border-color:var(--accent-2)}
+#probe-pin{
+  position:fixed;z-index:40;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;pointer-events:none;
+  border:2px solid var(--accent-2);box-shadow:0 0 12px rgba(109,184,255,.8),inset 0 0 0 3px rgba(4,10,20,.55);
+  opacity:0;transform:scale(.5);transition:opacity .16s ease,transform .2s ease;
+}
+#probe-pin.show{opacity:1;transform:scale(1);animation:pinPulse 2s ease-in-out infinite}
+@keyframes pinPulse{0%,100%{box-shadow:0 0 8px rgba(109,184,255,.6),inset 0 0 0 3px rgba(4,10,20,.55)}50%{box-shadow:0 0 18px rgba(109,184,255,1),inset 0 0 0 3px rgba(4,10,20,.55)}}
+
+/* ============ Toast ============ */
+#toast{position:absolute;top:calc(var(--safe-t) + 84px);left:50%;transform:translate(-50%,-6px);padding:8px 16px;border-radius:20px;
+  background:rgba(10,16,28,.9);border:1px solid var(--stroke);font-size:12px;color:var(--text);
+  opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;z-index:45;white-space:nowrap;max-width:calc(100vw - 32px);overflow:hidden;text-overflow:ellipsis;backdrop-filter:blur(12px)}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+
+@keyframes cardIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+@keyframes dropIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}

@@ -1,0 +1,106 @@
+import { PLANETS, SUN, BODY_BY_ID } from '../data/bodies.js';
+import { mulberry32 } from '../core/astro.js';
+import { ICONS } from './icons.js';
+
+const ORDER = [SUN, ...PLANETS.slice(0,3), BODY_BY_ID.moon, ...PLANETS.slice(3)];
+const DIAMETERS = [31, 16, 23, 25, 16, 20, 35, 26, 24, 23];
+
+export function bodyRail() {
+  const items = ORDER.map((b,i) => `
+    <button type="button" class="body-choice" data-body="${b.id}" aria-pressed="false" title="聚焦${b.name}">
+      <span class="portrait"><canvas width="128" height="96" data-size="${DIAMETERS[i]}" aria-hidden="true"></canvas></span>
+      <span>${b.name}</span>
+    </button>`).join('');
+  return `<nav id="body-rail" aria-label="快速选择天体">
+    <button type="button" id="overview" class="body-choice" data-level="solar" title="太阳系全景 (R)">
+      <span class="portrait">${ICONS.orbit}</span><span>全景</span>
+    </button>
+    <div id="rail-scroll">${items}</div>
+    <button type="button" id="all-bodies" class="body-choice" aria-controls="explore-panel" title="浏览全部天体">
+      <span class="portrait">${ICONS.menu}</span><span>全部</span>
+    </button>
+  </nav>`;
+}
+
+// 小尺寸导航图在本地合成一次，不额外创建 WebGL 上下文或编译其它行星着色器。
+export function paintPortraits(earthMap, weather) {
+  const preview = document.createElement('canvas');
+  preview.width = 256;
+  preview.height = 128;
+  const p = preview.getContext('2d', { willReadFrequently: true });
+  p.drawImage(earthMap, 0, 0, 256, 128);
+  const pixels = p.getImageData(0, 0, 256, 128).data;
+  for (const canvas of document.querySelectorAll('.portrait canvas')) {
+    const ctx = canvas.getContext('2d');
+    const id = canvas.closest('button').dataset.body;
+    const body = BODY_BY_ID[id];
+    const random = mulberry32(body.radius | 0);
+    const r = +canvas.dataset.size;
+    ctx.translate(64, 48);
+    ctx.rotate(id === 'saturn' ? -0.36 : 0.14);
+    const ring = (from, to) => {
+      ctx.lineWidth = 3;
+      for (let k = 1.27; k <= 2.2; k += 0.12) {
+        if (k > 1.74 && k < 1.9) continue;
+        ctx.strokeStyle = 'rgba(226,209,177,' + (k < 1.5 ? 0.43 : 0.86) + ')';
+        ctx.beginPath();
+        ctx.ellipse(0,0,r*k,r*k*0.25,0,from,to);
+        ctx.stroke();
+      }
+    };
+    if (id === 'saturn') ring(Math.PI, Math.PI*2);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0,0,r,0,Math.PI*2);
+    if (id === 'sun') { ctx.shadowColor = '#ff942d'; ctx.shadowBlur = 15; }
+    ctx.fillStyle = '#' + body.color.toString(16).padStart(6,'0');
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.clip();
+    if (id === 'earth') {
+      const globe = ctx.createImageData(r*2, r*2);
+      for (let j = 0; j < 2*r; j++) {
+        for (let i = 0; i < 2*r; i++) {
+          const x = (i+0.5)/r-1, y = (j+0.5)/r-1, z = Math.sqrt(1-x*x-y*y);
+          if (!Number.isFinite(z)) continue;
+          const u = 0.60 + Math.atan2(x, z) / (2*Math.PI);
+          const v = 0.5 + Math.asin(y) / Math.PI;
+          const off = 4 * ((v*128 | 0)*256 + (u*256 | 0));
+          const cloud = weather.data[((1-v)*weather.height | 0) * weather.width + (u*weather.width | 0)] / 310;
+          const dst = (j*r*2 + i)*4;
+          for (let k = 0; k < 3; k++) globe.data[dst+k] = pixels[off+k] * (1-cloud) * 1.4 + cloud*255 + k*16;
+          globe.data[dst+3] = 255;
+        }
+      }
+      ctx.putImageData(globe,64-r,48-r);
+    } else if (['jupiter','saturn','neptune','uranus','venus'].includes(id)) {
+      const strong = id === 'jupiter';
+      for (let y=-r; y<r; y+=1.5) {
+        const warm = Math.sin(y*0.47) + Math.sin(y*0.82)*0.37 > 0;
+        ctx.strokeStyle = warm ? '#fff8df' : (strong ? '#75391f' : '#25262c');
+        ctx.globalAlpha = (strong ? 0.33 : 0.10) + random() * 0.13;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(-r,y);
+        ctx.quadraticCurveTo(0,y+6,r,y); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      if (strong) {
+        ctx.fillStyle = '#ae512e'; ctx.beginPath(); ctx.ellipse(10,10,7,4,0,0,Math.PI*2); ctx.fill();
+      }
+    } else {
+      for (let i = 0; i < 130; i++) {
+        ctx.fillStyle = random() < 0.5 ? '#16090029' : '#fff0cf35';
+        ctx.beginPath(); ctx.arc((random()*2-1)*r,(random()*2-1)*r,random()*r*0.24,0,Math.PI*2); ctx.fill();
+      }
+    }
+    const shade = ctx.createRadialGradient(-r*0.37,-r*0.42,0,0,0,r*1.06);
+    const sun = id === 'sun';
+    shade.addColorStop(0,sun ? '#ffefaf' : '#ffffff42');
+    shade.addColorStop(0.48,sun ? '#ffaf32b0' : 'rgba(5,12,24,0)');
+    shade.addColorStop(1,sun ? '#ff7209' : 'rgba(0,4,12,0.84)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(-r,-r,2*r,2*r);
+    ctx.restore();
+    if (id === 'saturn') ring(0,Math.PI);
+  }
+}
