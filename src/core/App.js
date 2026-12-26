@@ -12,7 +12,7 @@ import { CITIES, FEATURE_LABELS } from '../data/coastlines.js';
 import { julianDate } from './astro.js';
 import { lunarPhase } from './ephemeris.js';
 import { earthQuat, earthQuatInv } from './orientation.js';
-import { elevationAt, elevationLabel, primeRelief } from './terrain.js';
+import { elevationAt, elevationLabel } from './terrain.js';
 
 import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, overviewLevel, portraitLayout, portraitPose } from './viewState.js';
 // 影响地球二维贴图内容的地表图层：仅这些图层切换时才需重建球面细节窗口
@@ -1000,13 +1000,13 @@ export class App {
     const moving = this.playing || this.pointer.down || this.keys.size ||
       this.camTrace || this.cam.distTarget != null || this.panVel.x || this.panVel.y ||
       this.surfBlend !== this.earthBlend || this.surf.trace || this.surf.zoomTarget != null ||
-      (this.surfBlend && this.detail.busyState) || !this._reliefReady;
+      (this.surfBlend && this.detail.busyState);
     if (moving) this._lastMotion = now;
     if (now - this._lastMotion < 360) {
       const wasIdle = this._nextIdleFrame !== 0;
       this._nextIdleFrame = 0;
-      // 跳过有意等待的时间、切回前台的第一帧和首次预热。
-      if (!wasIdle && moving && this._reliefReady) this.adaptResolution(now - this.lastTime);
+      // 跳过有意等待的时间和切回前台的第一帧。
+      if (!wasIdle && moving) this.adaptResolution(now - this.lastTime);
       this.solar.setRenderScale(this._renderScale);
       return true;
     }
@@ -1099,8 +1099,6 @@ export class App {
     this.earth.jd = this.jd;
     // 高程补丁异步分帧推进（每帧 ≤ ~7 ms，避免高倍重建阻塞主线程）
     this.earth.stepPatch(7);
-    // 局部起伏场分帧预热（每帧 ≤ 2 ms；完成后自动跳过，避免首次进入地表时一次性长阻塞）
-    this._reliefReady = primeRelief(2);
 
     this._hoverTimer = (this._hoverTimer || 0) + dt;
     if (this._hoverTimer > 0.08) { this._hoverTimer = 0; this.updateHover(); }

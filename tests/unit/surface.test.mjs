@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { EarthDetail, surfaceWindow, windowCovers } from '../../src/render/EarthDetail.js';
 import { createPatchJob, stepPatchJob } from '../../src/render/patchCore.js';
-import { decodeElevBytes } from '../../src/data/elevation.js';
-import { setElevGrid, elevationAt, realElevation } from '../../src/core/terrain.js';
+import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG, decodeElevBytes } from '../../src/data/elevation.js';
+import { setElevGrid, elevationAt, realElevation, localRelief } from '../../src/core/terrain.js';
 
 const footprint = (lat, lon, alt, aspect, tilt = 0, heading = 0) => {
   const st = {lat, lon, alt, aspect, tilt, heading, h: 900, w: 900*aspect};
@@ -29,6 +29,20 @@ test('极区、倾斜和近地窗口均覆盖自身，同一块纹理能跨日�
   assert.ok(windowCovers(west, east, false));
   assert.ok(!windowCovers(west, footprint(12, 170, 250000, 1.65), false));
   assert.ok(!windowCovers(west, footprint(12, 179.97, 5000, 1.65), false));
+});
+
+test('日界线两侧共享相邻格点，局部起伏在换格网后重新插值', () => {
+  const grid = new Int16Array(ELEV_W * ELEV_H);
+  grid[ELEV_W - 1] = -3400;
+  grid[ELEV_W] = 800;
+  setElevGrid(grid);
+  assert.equal(localRelief(-180,-90),4200);
+  assert.equal(localRelief(180,-90),4200);
+  // 经线的下一格只看得到海拔 800 米的高地，两格的中点取平均。
+  assert.ok(Math.abs(localRelief(ELEV_LON0 + 0.5*ELEV_DEG,ELEV_LAT0) - 2500)<1e-6);
+  grid.fill(12);
+  setElevGrid(grid);
+  assert.equal(localRelief(180,-90),0);
 });
 
 test('相同地表的整块与分帧高程计算一致，探针读数不叠加绘图起伏', () => {

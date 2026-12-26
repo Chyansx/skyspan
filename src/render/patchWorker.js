@@ -1,12 +1,11 @@
 // 地表窗口使用主线程已校验的格网副本，不依赖独立网络请求或二次解码。
-import { setElevGrid, primeRelief } from '../core/terrain.js';
+import { setElevGrid } from '../core/terrain.js';
 import { createPatchJob, stepPatchJob } from './patchCore.js';
 
 self.onmessage = ({data}) => {
   try {
     if (data.grid) {
       setElevGrid(data.grid);
-      primeRelief(Infinity);
       return;
     }
     const job = createPatchJob(data);

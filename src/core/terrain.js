@@ -11,7 +11,7 @@ let _grid = null;
 /** 注入已解码的高程格网（Int16Array，米）；同时重置依赖它的起伏场缓存 */
 export function setElevGrid(g) {
   _grid = g;
-  _rough = null; _roughBuf = null; _roughRow = 0;
+  reliefRows = [];
 }
 export function hasElevGrid() { return !!_grid; }
 function grid() {
@@ -21,74 +21,42 @@ function grid() {
 /** 供批量纹理采样器复用已解码的高程格网（避免重复解码） */
 export function elevGrid() { return grid(); }
 
-// ---------- 真实局部起伏场（0.1° 格网 3×3 邻域高差，米） ----------
-// 用于驱动程序化细节幅度：平原/高原面内起伏小 → 保持平滑，山脉与裂谷带起伏大 → 叠加更多细节
-// 全量 3600×1800 计算量约 5800 万次采样（一次性 ~140 ms）；改为由 App 每帧调用 primeRelief(budgetMs) 分帧构建，
-// 完成前 localRelief 退化为按点现算（结果近似，仅过渡期使用），避免进入地表时出现单帧长阻塞。
-let _rough = null, _roughBuf = null, _roughRow = 0;
+// 只有高倍地表需要 3×3 邻域高差。按访问过的格点缓存，普通太空视角不分配该数据。
+// 高差最多 17635 米，存为高差加一，为尚未访问的格点保留零值。
+let reliefRows = [];
 
-/** 分帧构建局部起伏场；完成返回 true。每帧预算 budgetMs（毫秒） */
-export function primeRelief(budgetMs = 2) {
-  if (_rough) return true;
+function reliefAt(x, y) {
+  const row = reliefRows[y] ??= new Uint16Array(ELEV_W);
+  if (row[x]) return row[x] - 1;
   const g = grid();
-  if (!_roughBuf) { _roughBuf = new Float32Array(ELEV_W * ELEV_H); _roughRow = 0; }
-  const t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-  const buf = _roughBuf;
-  while (_roughRow < ELEV_H) {
-    const y = _roughRow;
-    const y0 = y > 0 ? y - 1 : 0, y1 = y < ELEV_H - 1 ? y + 1 : y;
-    for (let x = 0; x < ELEV_W; x++) {
-      const x0 = x > 0 ? x - 1 : 0, x1 = x < ELEV_W - 1 ? x + 1 : x;
-      let mn = 1e9, mx = -1e9;
-      for (let yy = y0; yy <= y1; yy++) {
-        const row = yy * ELEV_W;
-        for (let xx = x0; xx <= x1; xx++) {
-          const v = g[row + xx];
-          if (v < mn) mn = v;
-          if (v > mx) mx = v;
-        }
-      }
-      buf[y * ELEV_W + x] = mx - mn;
-    }
-    _roughRow++;
-    if ((_roughRow & 7) === 0 && (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0 >= budgetMs) return false;
+  const left = x ? x - 1 : ELEV_W - 1, right = (x + 1) % ELEV_W;
+  const bottom = Math.min(y + 1, ELEV_H - 1);
+  let min = Infinity, max = -Infinity;
+  for (let j = Math.max(0,y-1); j <= bottom; j++) {
+    const i = j * ELEV_W;
+    const a = g[i+left], b = g[i+x], c = g[i+right];
+    min = Math.min(min,a,b,c);
+    max = Math.max(max,a,b,c);
   }
-  _rough = buf;
-  return true;
+  row[x] = max - min + 1;
+  return max - min;
 }
 
-/** 按点现算 3×3 邻域高差（起伏场构建完成前的过渡路径） */
-function roughAt(lon, lat) {
-  const g = grid();
-  const cx = Math.max(0, Math.min(ELEV_W - 1, Math.round((lon - ELEV_LON0) / ELEV_DEG)));
-  const cy = Math.max(0, Math.min(ELEV_H - 1, Math.round((lat - ELEV_LAT0) / ELEV_DEG)));
-  let mn = 1e9, mx = -1e9;
-  const y0 = cy > 0 ? cy - 1 : 0, y1 = cy < ELEV_H - 1 ? cy + 1 : cy;
-  const x0 = cx > 0 ? cx - 1 : 0, x1 = cx < ELEV_W - 1 ? cx + 1 : cx;
-  for (let yy = y0; yy <= y1; yy++) {
-    const row = yy * ELEV_W;
-    for (let xx = x0; xx <= x1; xx++) {
-      const v = g[row + xx];
-      if (v < mn) mn = v;
-      if (v > mx) mx = v;
-    }
-  }
-  return mx - mn;
+function gridColumn(lon) {
+  const x = (lon - ELEV_LON0) / ELEV_DEG;
+  return x < 0 || x >= ELEV_W ? (x % ELEV_W + ELEV_W) % ELEV_W : x;
 }
 
-/** 双线性插值局部起伏（米） */
+/** 与高程插值共用跨日界线的格点取法。分帧回退和地形线程始终得到相同的起伏。 */
 export function localRelief(lon, lat) {
-  const r = _rough;
-  if (!r) return roughAt(lon, lat);
-  let fx = (lon - ELEV_LON0) / ELEV_DEG;
-  let fy = (lat - ELEV_LAT0) / ELEV_DEG;
-  fx = Math.max(0, Math.min(ELEV_W - 1.001, fx));
-  fy = Math.max(0, Math.min(ELEV_H - 1.001, fy));
-  const x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0;
-  const i = y0 * ELEV_W + x0;
-  const top = r[i] + (r[i + 1] - r[i]) * tx;
-  const bot = r[i + ELEV_W] + (r[i + ELEV_W + 1] - r[i + ELEV_W]) * tx;
-  return top + (bot - top) * ty;
+  const fx = gridColumn(lon);
+  const fy = Math.max(0, Math.min(ELEV_H - 1, (lat - ELEV_LAT0) / ELEV_DEG));
+  const x = fx | 0, y = fy | 0, tx = fx - x, ty = fy - y;
+  const xp = (x + 1) % ELEV_W, yp = Math.min(ELEV_H - 1, y + 1);
+  const a = reliefAt(x,y), b = reliefAt(xp,y);
+  const c = reliefAt(x,yp), d = reliefAt(xp,yp);
+  const top = a + (b-a)*tx, bottom = c + (d-c)*tx;
+  return top + (bottom-top)*ty;
 }
 
 const CR = (p0, p1, p2, p3, t) =>
@@ -97,10 +65,8 @@ const CR = (p0, p1, p2, p3, t) =>
 /** 格网双三次插值（Catmull-Rom，米）：格心位于 ELEV_LAT0/ELEV_LON0 + k*ELEV_DEG */
 export function realElevation(lon, lat) {
   const g = grid();
-  let fx = (lon - ELEV_LON0) / ELEV_DEG;
+  const fx = gridColumn(lon);
   let fy = (lat - ELEV_LAT0) / ELEV_DEG;
-  // 全球经度首尾相接，日期变更线两侧也使用相同的四列采样值。
-  if (fx < 0 || fx >= ELEV_W) fx = (fx % ELEV_W + ELEV_W) % ELEV_W;
   fy = Math.max(0, Math.min(ELEV_H - 1, fy));
   const x0 = fx | 0, y0 = fy | 0;
   const tx = fx - x0, ty = fy - y0;
