@@ -48,7 +48,7 @@ export async function setupPWA(app) {
     installPrompt = null;
   });
 
-  let reg, applying = false, pending = false, check = 0;
+  let reg, applying = false, announced = null, check = 0;
   function show(message, label, onClick) {
     status.textContent = message;
     action.hidden = !label;
@@ -67,14 +67,15 @@ export async function setupPWA(app) {
   async function inspect(restore = false) {
     const current = ++check;
     if (applying) return;
-    if (reg.waiting) {
+    // 首次安装也会短暂进入 waiting，只有已有活动版本时才是可切换的更新。
+    if (reg.active && reg.waiting) {
       show('新版本已下载。更新时会保留当前视角。', '更新并重新打开', applyUpdate);
-      if (!pending) app.ui.toast('新版本已就绪，可在帮助中更新');
-      pending = true;
+      if (announced !== reg.waiting) app.ui.toast('新版本已就绪，可在帮助中更新');
+      announced = reg.waiting;
       return;
     }
     if (!reg.active || reg.active.state !== 'activated') {
-      if (reg.installing || reg.active) show('正在保存离线数据…');
+      if (reg.installing || reg.waiting || reg.active) show('正在保存离线数据…');
       else show('离线数据未能保存，请检查连接和可用空间。', '重试', retry);
       return;
     }
@@ -95,7 +96,7 @@ export async function setupPWA(app) {
     try {
       reg = await service.register(new URL('sw.js', document.baseURI), { updateViaCache: 'none' });
       reg.onupdatefound = () => watch(reg.installing);
-      watch(reg.installing || reg.active);
+      watch(reg.installing || reg.waiting || reg.active);
       inspect();
     } catch { show('本站暂时无法保存离线数据，请联网后重试。', '重试', retry); }
   }
