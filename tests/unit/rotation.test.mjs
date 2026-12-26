@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Vector3, Quaternion } from 'three';
+import { sampleLunarOrbit } from '../../src/render/lunarOrbit.js';
 import { iauOrientation } from '../../src/core/rotation.js';
 import { orientPole, earthQuat } from '../../src/core/orientation.js';
 import { lunarPhase, helioPositionOf, moonGeocentric } from '../../src/core/ephemeris.js';
@@ -35,5 +36,19 @@ test('地心月相按日月相对位置区分朔望和上下弦，独立于近�
     assert.equal(phase.name,name);
     assert.ok(Math.abs(phase.fraction-lit)<0.005);
     if (lit === 0.5) assert.equal(phase.waxing,name==='上弦月');
+  }
+});
+
+test('地心月球轨道线通过当时的月心，闭合且与星历的运动方向一致', () => {
+  const points = new Float32Array(129*3);
+  for (let jd=2451545; jd<2488070; jd+=137.15) {
+    const moon = moonGeocentric(jd);
+    sampleLunarOrbit(jd,moon,points);
+    const p = i => new Vector3().fromArray(points, i*3);
+    const at = p(0);
+    assert.ok(at.distanceTo(moon.vec)<40 && at.distanceTo(p(128))<40);
+    const direction = new Vector3().copy(moonGeocentric(jd+1/24).vec).sub(at);
+    assert.ok(direction.angleTo(p(1).sub(p(127)))<0.03);
+    assert.ok(p(64).length()>3e8 && p(64).length()<5e8);
   }
 });

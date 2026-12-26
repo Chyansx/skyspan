@@ -108,6 +108,7 @@ export class App {
     this.ui = new UI({
       bodies: this.solar.bodies,
       onLevel: (k) => this.gotoLevel(k),
+      onMoonView: () => this.toggleMoonView(),
       onZoom: factor => this.earthBlend ? this.zoomGlobe(factor) : this.zoom(1 / factor),
       onRecenter: () => this.recenter(),
       onCapture: () => this.saveImage(),
@@ -186,6 +187,8 @@ export class App {
     this.cam.distance = Math.max(min, Math.min(max, d > 0 ? d : pose.distance));
     this.cam.yaw = wrapAngle(num('yaw', pose.yaw));
     this.cam.pitch = Math.max(-1.45, Math.min(1.45, num('pitch', pose.pitch)));
+    this.cam.fromEarth = id === 'moon' && params.get('from') === 'earth';
+    if (this.cam.fromEarth) this.alignMoonView(this.cam);
     if (view === 'surface') {
       const city = CITIES.find(x => x.name === params.get('city'));
       Object.assign(this.surf, {
@@ -441,12 +444,8 @@ export class App {
         }
       } else {
         this.panVel.mode = 'orbit';
-        if (this.camTrace) this.fitView = null;
-        this.camTrace = null;
-        this._pendingCity = null;
+        this.rotateOrbit(-dx * 0.005, dy * 0.005);
         this.cam.distTarget = null;
-        this.cam.yaw -= dx * 0.005;
-        this.cam.pitch = Math.max(-1.45, Math.min(1.45, this.cam.pitch + dy * 0.005));
       }
     });
 
@@ -507,8 +506,7 @@ export class App {
         this.panVel.x = 0; this.panVel.y = 0;
       } else {
         if (Math.abs(f - 1) > 0.002) this.zoom(1 / f);
-        if (Math.abs(dmx) > 0.2) this.cam.yaw -= dmx * 0.004;
-        if (Math.abs(dmy) > 0.2) this.cam.pitch = Math.max(-1.45, Math.min(1.45, this.cam.pitch + dmy * 0.004));
+        if (Math.hypot(dmx,dmy) > 0.2) this.rotateOrbit(-dmx * 0.004, dmy * 0.004);
       }
     }, { passive: true });
     const stopPinch = () => { pinch = null; };
@@ -588,6 +586,7 @@ export class App {
     const { min, max } = this.zoomLimits();
     const base = this.cam.distTarget != null ? this.cam.distTarget : this.cam.distance;
     this.cam.distTarget = Math.max(min, Math.min(max, base * f));
+    if (this.cam.fromEarth && this.cam.distTarget > 2e8) this.cam.fromEarth = false;
     // 焦点天体在地球附近时，平滑缩放过程中越界在 updateZoomInertia 中进入近地视图
     if (this.focusId === 'earth' && this.earthBlend < 0.5 && this.cam.distTarget < ENTER_DIST && this.cam.distance < ENTER_DIST) {
       this.enterSurface();
@@ -858,7 +857,41 @@ export class App {
     return true;
   }
 
+  // 键盘、鼠标和触屏手动旋转都会接管当前镜头，不与飞行动画或向地跟随争用角度。
+  rotateOrbit(yaw, pitch) {
+    if (this.camTrace) this.fitView = null;
+    this.camTrace = this._pendingCity = null;
+    this.cam.fromEarth = false;
+    this.cam.yaw += yaw;
+    this.cam.pitch = Math.max(-1.45, Math.min(1.45, this.cam.pitch + pitch));
+  }
+
+  // 保持近景距离，光轴与地心至月心的方向平行。上方指向赤道北极的投影。
+  alignMoonView(pose) {
+    const v = this.solar.bodies.get('moon').moonData.vec;
+    pose.yaw = Math.atan2(-v.x,-v.z);
+    pose.pitch = Math.atan2(-v.y,Math.hypot(v.x,v.z));
+  }
+
+  toggleMoonView() {
+    if (this.focusId !== 'moon') return;
+    if (this.cam.fromEarth) {
+      this.cam.fromEarth = false;
+      this.ui.toast('已恢复自由视角');
+      return;
+    }
+    this.cancelMotion();
+    const rec = this.solar.bodies.get('moon');
+    const pose = portraitPose(rec.body,rec.root.position,innerWidth,innerHeight,this.jd);
+    this.cam.fromEarth = true;
+    this.fitView = 'body';
+    this.alignMoonView(pose);
+    this.flyToCam(rec.root.position,pose,0.72,'moon');
+    this.ui.toast('已对准地球一侧，拖动可自由旋转');
+  }
+
   cancelMotion() {
+    this.cam.fromEarth = false;
     this.panVel.x = this.panVel.y = 0;
     this.camTrace = this.cam.distTarget = this._pendingCity = null;
     this.surf.trace = this.surf.zoomTarget = null;
@@ -1027,10 +1060,9 @@ export class App {
     // 惯性：拖拽松手后的滑行 + 键盘轨道导航
     this.updatePanInertia(dt);
     if (this.earthBlend < 0.5) {
-      if (this.keys.has('arrowup') || this.keys.has('w')) this.cam.pitch = Math.min(1.45, this.cam.pitch + dt * 0.9);
-      if (this.keys.has('arrowdown') || this.keys.has('s')) this.cam.pitch = Math.max(-1.45, this.cam.pitch - dt * 0.9);
-      if (this.keys.has('arrowleft') || this.keys.has('a')) this.cam.yaw -= dt * 0.9;
-      if (this.keys.has('arrowright') || this.keys.has('d')) this.cam.yaw += dt * 0.9;
+      const yaw = Number(this.keys.has('arrowright') || this.keys.has('d')) - Number(this.keys.has('arrowleft') || this.keys.has('a'));
+      const pitch = Number(this.keys.has('arrowup') || this.keys.has('w')) - Number(this.keys.has('arrowdown') || this.keys.has('s'));
+      if (yaw || pitch) this.rotateOrbit(yaw * dt * 0.9, pitch * dt * 0.9);
     } else {
       // 地表模式键盘导航：方向键/WASD 平移地表，Q/E 调整倾斜视角
       let px = 0, py = 0;
@@ -1045,6 +1077,7 @@ export class App {
 
     this.updateZoomInertia(dt);
     const flightDt = Math.min(0.3, elapsed);
+    if (this.cam.fromEarth) this.alignMoonView(this.camTrace?.to || this.cam);
     this.updateCamTrace(flightDt);
     // 搜索城市/地名：先到地球近景，飞行结束后再进入地表
     if (this._pendingCity && this.earthBlend < 0.5 && !this.camTrace) {
@@ -1108,10 +1141,8 @@ export class App {
       this.surf.heading -= dx * 0.004;
       this.surf.tilt = Math.max(0, Math.min(1.2, this.surf.tilt + dy * 0.004));
     } else if (v.mode === 'orbit' && this.earthBlend < 0.5) {
-      this.camTrace = null;
+      this.rotateOrbit(-dx * 0.005, dy * 0.005);
       this.cam.distTarget = null;
-      this.cam.yaw -= dx * 0.005;
-      this.cam.pitch = Math.max(-1.45, Math.min(1.45, this.cam.pitch + dy * 0.005));
     } else {
       v.x = 0; v.y = 0; return;
     }
@@ -1384,7 +1415,7 @@ export class App {
       const live = sun ? '距地球 ' + solar : '距太阳 ' + solar +
         (this.focusId !== 'earth' ? ' · 距地球 ' + fmtDistance(p.distanceTo(earth)) : '');
       const phase = rec.moonData ? lunarPhase(rec.moonData, earth) : null;
-      this.ui.setInfoLive(live, label, fmtDistance(distance), this.jd, phase);
+      this.ui.setInfoLive(live, label, fmtDistance(distance), this.jd, phase, this.cam.fromEarth);
     }
   }
 

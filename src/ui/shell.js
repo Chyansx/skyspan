@@ -73,13 +73,14 @@ function info() {
     </div>
     <div class="panel-body">
       <p id="detail-desc"></p>
-      <div id="lunar-phase" hidden>
+      <button type="button" id="lunar-phase" aria-pressed="false" hidden>
         <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
           <circle cx="20" cy="20" r="18" stroke="#636b78" fill="#212934"/>
           <path id="phase-lit" fill="#ebe6d8"/>
         </svg>
-        <div><b id="phase-name"></b><small id="phase-label"></small></div>
-      </div>
+        <span><b id="phase-name"></b><small id="phase-label"></small></span>
+        <span id="phase-action">跟随地球</span>
+      </button>
       <div id="ic-live"></div>
       <div id="ic-stats"></div>
       <div id="related"></div>

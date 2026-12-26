@@ -60,7 +60,9 @@
 #detail-name { font-size: 26px; text-wrap: balance }
 #detail-en { color: var(--dim); font: italic 18px Georgia, 'Times New Roman', serif }
 #detail-desc { color: var(--dim); font-size: 14px; line-height: 1.86; text-wrap: pretty }
-#lunar-phase { margin-top: 16px; display: flex; align-items: center; gap: 14px }
+#lunar-phase { margin-top: 14px; display: flex; width: 100%; justify-content: flex-start; gap: 12px; text-align: left; padding: 6px 0 }
+#phase-action { color: var(--accent); margin-left: auto; font-size: 13px; white-space: nowrap }
+#lunar-phase:hover #phase-action { text-decoration: underline; text-underline-offset: 5px }
 #lunar-phase svg { width: 40px; height: 40px }
 #lunar-phase b { font-weight: 500; font-size: 15px }
 #phase-label { display: block; font-size: 13px; color: var(--muted); margin-top: 3px }

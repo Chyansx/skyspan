@@ -110,6 +110,7 @@ export function encodeView({ jd, layers, earthBlend, surf, cam, focusId, fitView
     if (surf.heading) p.set('heading', String(wrapAngle(surf.heading)));
   } else {
     p.set('focus', focusId);
+    if (focusId === 'moon' && cam.fromEarth) p.set('from', 'earth');
     if (fitView) p.set('fit', '1');  // 新设备按屏幕尺寸重新取景，旧链接仍按 dist 还原
     const shortDist = cam.distance.toExponential(5);
     p.set('dist', +shortDist === cam.distance ? shortDist : String(cam.distance));

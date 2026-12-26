@@ -19,6 +19,7 @@ import {
 import { buildEarthTextures } from './earthTexture.js';
 import { FIGURES } from '../data/figures.js';
 import { bodyGeometry } from './figures.js';
+import { sampleLunarOrbit } from './lunarOrbit.js';
 import { buildImpactTexture } from './impacts.js';
 import { buildCloudTexture, buildGalaxyTexture } from './weather.js';
 import { EARTH_FRAG, CLOUD_FRAG, ATMOSPHERE_FRAG } from '../shaders/earth.glsl.js';
@@ -379,7 +380,7 @@ export class SolarScene {
       );
       this.bodies.set(moon.id, { body: moon, root, mesh, mat, isMoon: true, basis: { e1, eOrbit }, poleQ });
 
-      // 卫星轨道线（圆）
+      // 普通卫星用圆轨道，月球在打开图层时从当前星历更新。
       const N = 128;
       const pts = new Float32Array((N + 1) * 3);
       const v = new THREE.Vector3();
@@ -605,6 +606,16 @@ export class SolarScene {
     for (const { line, body } of this.moonOrbitLines) {
       const parent = this.bodies.get(body.parent);
       if (parent) line.position.copy(parent.root.position);
+      if (line.visible && body.id === 'moon') {
+        const moon = this.bodies.get('moon').moonData;
+        if (this._lunarArc !== moon) {
+          const pos = line.geometry.attributes.position;
+          sampleLunarOrbit(jd, moon, pos.array);
+          pos.needsUpdate = true;
+          line.geometry.computeBoundingSphere();
+          this._lunarArc = moon;
+        }
+      }
     }
 
     // 聚焦高亮：当前聚焦天体轨道线平滑提亮，其余轨道线略压暗

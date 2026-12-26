@@ -353,6 +353,14 @@ export class UI {
         section.scrollIntoView({ block: 'start' });
       } else this.h.onLevel('solar');
     };
+    el('lunar-phase').onclick = () => {
+      this.closeTopPanel(false);
+      if (this.compact.matches) {
+        this.infoClosed = true;
+        this._syncRestore();
+      }
+      this.h.onMoonView();
+    };
     el('zoom-in').onclick = () => this.h.onZoom(1.45);
     el('zoom-out').onclick = () => this.h.onZoom(1 / 1.45);
     el('recenter').onclick = el('north-up').onclick = () => this.h.onRecenter();
@@ -839,7 +847,7 @@ export class UI {
     this._syncRestore();
   }
 
-  setInfoLive(text, label, value, jd, phase) {
+  setInfoLive(text, label, value, jd, phase, fromEarth) {
     this.orbitMap.draw(jd);
     const line = el('ic-distance');
     if (line.firstChild.textContent !== label) line.firstChild.textContent = label;
@@ -849,6 +857,11 @@ export class UI {
     if (phase) {
       const label = '从地球看，亮面占 ' + (phase.fraction * 100).toFixed(1) + '%';
       const holder = el('lunar-phase');
+      if (holder.hidden || holder.getAttribute('aria-pressed') !== String(fromEarth)) {
+        holder.setAttribute('aria-pressed', String(fromEarth));
+        el('phase-action').textContent = fromEarth ? '停止跟随' : '跟随地球';
+        el('ic-badge').textContent = fromEarth ? '地球视角' : '地球的卫星';
+      }
       if (!holder.hidden && el('phase-label').textContent === label && el('phase-name').textContent === phase.name) return;
       holder.hidden = false;
       // 晨昏线的投影是半个椭圆。盈月的亮面在右，亏月在左（北半球示意）。
