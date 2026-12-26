@@ -74,7 +74,11 @@ export class App {
     // 近地相机状态（经纬/缩放/倾角/方位/飞行）；zoomTarget/anchor 用于平滑缩放并锚定光标
     this.surf = { lon: 108, lat: 30, zoom: 2.8, zoomTarget: null, anchorX: null, anchorY: null, tilt: 0, heading: 0, trace: null };
     this.lastTime = performance.now();
-    this._renderScale = 1; this._ftAvg = 16; this._adaptN = 0; this._adaptStable = 0;
+    this._renderScale = 1;
+    this._ftAvg = 16;
+    this._adaptMs = 0;
+    this._nextIdleFrame = 0;
+    this._lastMotion = this.lastTime;
     this.keys = new Set();
     this.pointer = { down: false, x: 0, y: 0, moved: 0, button: 0, shift: false, id: -1, pointerType: 'mouse', multi: false };
     this.activePointers = new Set();
@@ -266,8 +270,7 @@ export class App {
     }
     const body = this.earthBlend ? 'surface' : this.focusId;
     const stamp = encodeView(this).get('t').slice(0,19).replaceAll(':','-');
-    this.solar.render();
-    this.sceneCanvas.toBlob(blob => {
+    this.solar.capture(blob => {
       if (!blob) { this.ui.toast('未能生成图片'); return; }
       const link = document.createElement('a');
       link.download = 'SkySpan-' + body + '-' + stamp + '.png';
@@ -275,11 +278,12 @@ export class App {
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
       this.ui.toast('图片已生成');
-    }, 'image/png');
+    });
   }
 
   resize() {
     const w = innerWidth, h = innerHeight;
+    this._lastMotion = performance.now();
     this.solar.resize(w, h);
     this.frame = portraitLayout(w, h);
     if (this.fitView && !this.earthBlend) {
@@ -958,35 +962,59 @@ export class App {
   }
 
   // ---------- 每帧 ----------
+  // 时间暂停后仍有缓慢的云层和星光。仅在镜头停稳、地形就绪后降低刷新率。
+  shouldRender(now) {
+    const moving = this.playing || this.pointer.down || this.keys.size ||
+      this.camTrace || this.cam.distTarget != null || this.panVel.x || this.panVel.y ||
+      this.surfBlend !== this.earthBlend || this.surf.trace || this.surf.zoomTarget != null ||
+      (this.surfBlend && this.detail.busyState) || !this._reliefReady;
+    if (moving) this._lastMotion = now;
+    if (now - this._lastMotion < 360) {
+      const wasIdle = this._nextIdleFrame !== 0;
+      this._nextIdleFrame = 0;
+      // 跳过有意等待的时间、切回前台的第一帧和首次预热。
+      if (!wasIdle && moving && this._reliefReady) this.adaptResolution(now - this.lastTime);
+      this.solar.setRenderScale(this._renderScale);
+      return true;
+    }
+    if (now + 1 < this._nextIdleFrame) return false;
+    const interval = 1000 / (this.surfBlend || this.reduceMotion ? 12 : 24);
+    this._nextIdleFrame = Math.max(this._nextIdleFrame + interval, now + interval * 0.5);
+    this.solar.setRenderScale(1);
+    return true;
+  }
+
+  adaptResolution(ms) {
+    if (ms <= 0) return;
+    // 单次着色器编译和加载不应决定分辨率。持续慢帧仍能累积到降档阈值。
+    ms = Math.min(75, ms);
+    this._ftAvg += (ms - this._ftAvg) * 0.07;
+    const slow = this._ftAvg > 32;
+    const fast = this._ftAvg < 21;
+    if ((!slow && !fast) || (slow && this._adaptMs > 0) || (fast && this._adaptMs < 0)) {
+      this._adaptMs = 0;
+    }
+    if (slow) this._adaptMs -= ms;
+    if (fast) this._adaptMs += ms;
+    if (this._adaptMs < -950 || this._adaptMs > 1800) {
+      this._renderScale = slow ? Math.max(0.6, this._renderScale * 0.84) : Math.min(1, this._renderScale * 1.12);
+      this._adaptMs = 0;
+    }
+  }
+
   loop() {
     const now = performance.now();
     // 页面隐藏：暂停时间推进/渲染（rAF 本身也会被节流），回到前台后时间不跳变
+    requestAnimationFrame(() => this.loop());
     if (document.hidden || this.contextLost) {
       this.lastTime = now;
-      requestAnimationFrame(() => this.loop());
+      this._nextIdleFrame = now;
       return;
     }
+    if (!this.shouldRender(now)) return;
     const rawDt = Math.max(0.1, now - this.lastTime);
     const dt = Math.min(0.05, rawDt / 1000);
     this.lastTime = now;
-
-    // 帧时间自适应分辨率：持续掉帧时降低渲染倍率（低端机/软件渲染），恢复流畅后再逐步回升
-    this._ftAvg = this._ftAvg * 0.94 + rawDt * 0.06;
-    if (++this._adaptN >= 70) {
-      this._adaptN = 0;
-      if (this._ftAvg > 32 && this._renderScale > 0.61) {
-        this._renderScale = Math.max(0.6, this._renderScale * 0.84);
-        if (this.solar.setRenderScale) this.solar.setRenderScale(this._renderScale);
-        this._adaptStable = 0;
-      } else if (this._ftAvg < 15 && this._renderScale < 0.99) {
-        if (++this._adaptStable >= 3) {
-          this._renderScale = Math.min(1, this._renderScale * 1.12);
-          if (this.solar.setRenderScale) this.solar.setRenderScale(this._renderScale);
-          this._adaptStable = 0;
-        }
-      } else this._adaptStable = 0;
-    }
-
     const elapsed = Math.min(rawDt / 1000, 1);
     if (this.playing) {
       this.jd += ((this.reverse ? -this.speed : this.speed) * elapsed) / 86400;
@@ -1039,7 +1067,7 @@ export class App {
     // 高程补丁异步分帧推进（每帧 ≤ ~7 ms，避免高倍重建阻塞主线程）
     this.earth.stepPatch(7);
     // 局部起伏场分帧预热（每帧 ≤ 2 ms；完成后自动跳过，避免首次进入地表时一次性长阻塞）
-    primeRelief(2);
+    this._reliefReady = primeRelief(2);
 
     this._hoverTimer = (this._hoverTimer || 0) + dt;
     if (this._hoverTimer > 0.08) { this._hoverTimer = 0; this.updateHover(); }
@@ -1065,7 +1093,6 @@ export class App {
 
     this.updateHUD();
     this.updateLabels();
-    requestAnimationFrame(() => this.loop());
   }
 
   /** 拖拽松手后的惯性滑行（轨道旋转 / 地表平移 / 地表倾斜），指数衰减 */

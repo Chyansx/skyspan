@@ -651,16 +651,40 @@ export class SolarScene {
   resize(w = innerWidth, h = innerHeight) {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h, false);
+    this._dpr = Math.min(devicePixelRatio || 1, 2);
+    this.renderer.setDrawingBufferSize(w, h, this._dpr * this._renderScale);
   }
 
-  /** 帧时间自适应渲染倍率（0.5–1）：降低内部分辨率换取帧率，CSS 尺寸不变 */
+  /** 交互时调整内部分辨率，CSS 尺寸和屏幕拾取坐标不变。 */
   setRenderScale(k) {
-    k = Math.max(0.5, Math.min(1, k));
-    if (Math.abs(k - this._renderScale) < 0.005) return;
+    if (this._renderScale === k) return;
     this._renderScale = k;
-    this.renderer.setPixelRatio(Math.max(0.5, this._dpr * k));
-    this.renderer.setSize(innerWidth, innerHeight, false);
+    this.renderer.setPixelRatio(this._dpr * k);
+  }
+
+  // 同步取样后立即恢复投影和画布，浏览器在后台编码 PNG。
+  // 桌面小窗口最多按 2 倍渲染，地表沿用用户选定的中心点和朝向。
+  capture(callback) {
+    const { camera, renderer } = this;
+    const offset = camera.view?.enabled;
+    const ratio = renderer.getPixelRatio();
+    const target = Math.max(this._dpr, Math.min(2, 1920 / Math.max(innerWidth, innerHeight)));
+    const starSize = this.stars.material.uniforms.uRatio;
+    try {
+      if (offset) camera.clearViewOffset();
+      if (target !== ratio) renderer.setPixelRatio(target);
+      starSize.value = target;
+      this.render();
+      this.canvas.toBlob(callback, 'image/png');
+    } finally {
+      if (offset) {
+        camera.view.enabled = true;
+        camera.updateProjectionMatrix();
+      }
+      if (target !== ratio) renderer.setPixelRatio(ratio);
+      starSize.value = ratio;
+      if (offset || target !== ratio) this.render();
+    }
   }
 
   render() { this.renderer.render(this.scene, this.camera); }
