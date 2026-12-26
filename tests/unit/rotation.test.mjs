@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Vector3, Quaternion } from 'three';
 import { iauOrientation } from '../../src/core/rotation.js';
 import { orientPole, earthQuat } from '../../src/core/orientation.js';
-import { moonGeocentric } from '../../src/core/ephemeris.js';
+import { lunarPhase, helioPositionOf, moonGeocentric } from '../../src/core/ephemeris.js';
 
 test('在多个朔望周期中月球正面朝地，天平动保持在实际范围内', () => {
   const up = new Vector3(0,1,0);
@@ -21,4 +21,19 @@ test('在多个朔望周期中月球正面朝地，天平动保持在实际范�
     assert.ok(original.equals(earthQuat(jd)));
   }
   assert.ok(maxLibration > 7);
+});
+
+test('地心月相按日月相对位置区分朔望和上下弦，独立于近景镜头', () => {
+  for (const [utc,name,lit] of [
+    ['2024-04-08T18:21Z','新月',0],
+    ['2024-04-15T19:13Z','上弦月',0.5],
+    ['2024-04-23T23:49Z','满月',1],
+    ['2024-05-01T11:27Z','下弦月',0.5]
+  ]) {
+    const jd = Date.parse(utc)/86400000 + 2440587.5;
+    const phase = lunarPhase(moonGeocentric(jd), helioPositionOf('earth', jd));
+    assert.equal(phase.name,name);
+    assert.ok(Math.abs(phase.fraction-lit)<0.005);
+    if (lit === 0.5) assert.equal(phase.waxing,name==='上弦月');
+  }
 });

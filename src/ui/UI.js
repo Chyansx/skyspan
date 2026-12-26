@@ -28,7 +28,13 @@ const PY_BODY = {
   jupiter: 'muxing', saturn: 'tuxing', uranus: 'tianwangxing', neptune: 'haiwangxing',
   pluto: 'mingwangxing', ceres: 'gushenxing', eris: 'yishenxing', makemake: 'niaoshenxing',
   haumea: 'renshenxing', vesta: 'zaoshenxing', pallas: 'zhishenxing', hygiea: 'jianshenxing',
-  halley: 'haleyuixing', encke: 'enkekuixing', '67p': 'chuliumofu gelaximengke', moon: 'yueliang yueqiu'
+  halley: 'haleihuixing', encke: 'enkekuixing', '67p': 'chuliumofu gelaximengke huixing', moon: 'yueqiu yueliang 月亮',
+  phobos: 'huoweiyi', deimos: 'huoweier', amalthea: 'muweiwu', io: 'muweiyi 伊奥 艾奥',
+  europa: 'muweier 欧罗巴', ganymede: 'muweisan 盖尼米德', callisto: 'muweisi 卡利斯托',
+  mimas: 'tuweiyi 弥玛斯', enceladus: 'tuweier 恩克拉多斯', tethys: 'tuweisan',
+  dione: 'tuweisi', rhea: 'tuweiwu', titan: 'tuweiliu 泰坦', iapetus: 'tuweiba',
+  miranda: 'tianweiwu', ariel: 'tianweiyi', umbriel: 'tianweier', titania: 'tianweisan',
+  oberon: 'tianweisi', proteus: 'haiweiba', triton: 'haiweiyi 特里同', charon: 'mingweiyi 卡戎'
 };
 
 const FEATURE_KIND = { ocean: '海洋', land: '大洲/岛屿', feature: '地貌' };
@@ -43,7 +49,7 @@ function sci(n) {
 }
 function fmtRadius(m) {
   const km = m / 1000;
-  if (km >= 10000) return `${(km / 10000).toFixed(2)} 万 km`;
+  if (km < 100) return `${+km.toFixed(1)} km`;
   return `${Math.round(km).toLocaleString('en-US')} km`;
 }
 function fmtPeriod(days) {
@@ -62,29 +68,29 @@ function fmtRotation(days) {
 }
 
 const HELP_ROWS = [
-  ['滚轮', '缩放（锚定光标）'],
+  ['滚轮', '缩放，地表以光标为中心'],
   ['拖拽', '轨道旋转 / 地表平移'],
   ['右键 / Shift+拖拽', '地表倾斜视角与朝向'],
   ['双指捏合 / 双指拖动', '缩放 · 倾斜与旋转'],
-  ['单击', '聚焦天体 / 地表钉住探针'],
+  ['单击', '选择天体，在地表固定测点'],
   ['双击', '放大 / 聚焦'],
-  ['F', '聚焦当前天体'],
+  ['F', '重新取景，地表朝北俯视'],
   ['Enter', '聚焦画面中心天体 / 展开信息卡'],
   ['空格', '播放 / 暂停时间'],
   ['+ / −', '缩放'],
   ['T', '回到当前时刻'],
   ['J', '打开时间跳转（日期输入 / 倒放 / ±1 天）'],
   ['U', '复制视角，可粘贴至搜索框打开'],
-  ['B', '收藏当前视角 / 查看收藏'],
+  ['B', '打开收藏夹'],
   ['P', '将当前画面保存为 PNG'],
   ['H', '隐藏或显示界面'],
-  ['地表单击', '查看海拔或水深，再点读数可复制'],
+  ['地表读数', '点读数可复制位置和估算高度'],
   ['轨道小图', '切换到对应的行星轨道视图'],
   ['R', '返回太阳系全景'],
   ['C', '进入地球地表'],
   ['L', '图层与筛选'],
   ['/', '搜索天体 · 城市 · 地名'],
-  ['0–9', '聚焦太阳与行星'],
+  ['0 / 1–8 / 9', '太阳 / 八大行星 / 地球'],
   ['方向键 / WASD', '旋转轨道视角 · 地表平移'],
   ['Q / E', '地表倾斜视角'],
   ['?', '打开 / 关闭本帮助'],
@@ -540,7 +546,7 @@ export class UI {
             ${h.sub ? `<span class="sug-sub">${esc(h.sub)}</span>` : ''}
           </div>`;
       }).join('')
-      : '<div class="sug-empty" role="status">无匹配结果 · 可试「火星」「beijing」「东京」</div>';
+      : '<div class="sug-empty" role="status">没有找到。试试行星名、地名或英文名。</div>';
     box.classList.add('open');
     qEl.setAttribute('aria-expanded', 'true');
     box.querySelectorAll('.sug[data-i]').forEach(d => {
@@ -786,16 +792,17 @@ export class UI {
     const key = body.id || body.name;
     this._lastInfo = { body, extra };
     el('detail-name').textContent = body.name;
+    el('detail-en').textContent = body.en;
+    el('lunar-phase').hidden = true;
     el('detail-desc').textContent = body.desc;
     const related = body.parent ? [ALL_BODIES.find(b => b.id === body.parent)] : MOONS.filter(m => m.parent === body.id);
     el('related').innerHTML = related.length ? `<h3 class="section-title">${body.parent ? '母星' : '可探索的卫星'}</h3><div class="destinations">${bodyLinks(related)}</div>` : '';
     drawPortraits(el('related'));
     const rows = [];
     if (body.type === 'moon') {
-      rows.push(['母星', extra.parentName || '—']);
-      rows.push(['轨道半径', fmtRadius(body.a)]);
-      rows.push(['公转周期', fmtPeriod(body.period)]);
-      rows.push(['半径', fmtRadius(body.radius)]);
+      rows.push(['轨道半长轴', fmtRadius(body.a)]);
+      rows.push(['公转周期', fmtPeriod(body.period) + (body.i > 90 ? '（逆行）' : '')]);
+      rows.push(['平均半径', fmtRadius(body.radius)]);
       if (body.mass) rows.push(['质量', sci(body.mass)]);
       if (body.gravity != null) rows.push(['表面重力', `${body.gravity} m/s²`]);
       if (body.temp != null) rows.push(['平均温度', `${body.temp} °C`]);
@@ -832,13 +839,26 @@ export class UI {
     this._syncRestore();
   }
 
-  setInfoLive(text, label, value, jd) {
+  setInfoLive(text, label, value, jd, phase) {
     this.orbitMap.draw(jd);
     const line = el('ic-distance');
     if (line.firstChild.textContent !== label) line.firstChild.textContent = label;
     if (line.lastChild.textContent !== value) line.lastChild.textContent = value;
     const node = el('ic-live');
-    if (node && node.textContent !== text) node.textContent = text;
+    if (node.textContent !== text) node.textContent = text;
+    if (phase) {
+      const label = '从地球看，亮面占 ' + (phase.fraction * 100).toFixed(1) + '%';
+      const holder = el('lunar-phase');
+      if (!holder.hidden && el('phase-label').textContent === label && el('phase-name').textContent === phase.name) return;
+      holder.hidden = false;
+      // 晨昏线的投影是半个椭圆。盈月的亮面在右，亏月在左（北半球示意）。
+      const t = 1 - 2 * phase.fraction;
+      const edge = el('phase-lit');
+      edge.setAttribute('d', `M20 2 A18 18 0 0 1 20 38 A${Math.abs(18*t)} 18 0 0 ${t < 0 ? 1 : 0} 20 2Z`);
+      edge.setAttribute('transform', phase.waxing ? '' : 'translate(40,0) scale(-1,1)');
+      el('phase-name').textContent = phase.name;
+      el('phase-label').textContent = label;
+    }
   }
 
   toast(msg, ms = 2600) {

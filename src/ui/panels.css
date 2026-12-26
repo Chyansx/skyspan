@@ -56,12 +56,18 @@
 .sug mark { background: none; color: var(--accent); font-weight: 650 }
 
 /* 资料、图层 */
-#detail-name { font-size: 30px; font-weight: 550; line-height: 1.35 }
-#detail-desc { margin: 10px 0 14px; color: var(--dim); line-height: 1.8 }
+#detail-panel h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; line-height: 1.35; font-weight: 500 }
+#detail-name { font-size: 26px; text-wrap: balance }
+#detail-en { color: var(--dim); font: italic 18px Georgia, 'Times New Roman', serif }
+#detail-desc { color: var(--dim); font-size: 14px; line-height: 1.86; text-wrap: pretty }
+#lunar-phase { margin-top: 16px; display: flex; align-items: center; gap: 14px }
+#lunar-phase svg { width: 40px; height: 40px }
+#lunar-phase b { font-weight: 500; font-size: 15px }
+#phase-label { display: block; font-size: 13px; color: var(--muted); margin-top: 3px }
 .stat,.lp-row,.saved-row { display: flex; justify-content: space-between; align-items: center; gap: 12px }
 .stat { min-height: 40px; font-size: 14px; border-top: 1px solid #b8dfff14 }
 .stat .k { color: var(--muted) }
-#ic-live { margin-top: 12px; color: var(--accent); font-size: 13px; line-height: 1.8 }
+#ic-live { margin: 13px 0; text-wrap: balance; color: var(--accent); font-size: 13px; line-height: 1.8 }
 .lp-group { color: var(--accent) }
 .lp-row { position: relative; cursor: pointer; min-height: 38px; padding: 0 8px; border-radius: 8px }
 .lp-row:hover { background: var(--hover) }

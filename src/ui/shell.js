@@ -67,12 +67,21 @@ function info() {
     <button id="compact-action" type="button"></button>
   </div>
   <section class="panel glass" id="detail-panel" role="dialog" aria-label="天体资料" aria-hidden="true">
-    ${panelHeading('天体资料', 'detail-close')}
+    <div class="panel-head">
+      <h2><span id="detail-name"></span><em id="detail-en" lang="en"></em></h2>
+      <button class="ic-close" id="detail-close" type="button" data-close aria-label="关闭天体资料">${ICONS.close}</button>
+    </div>
     <div class="panel-body">
-      <div id="detail-name"></div>
       <p id="detail-desc"></p>
-      <div id="ic-stats"></div>
+      <div id="lunar-phase" hidden>
+        <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+          <circle cx="20" cy="20" r="18" stroke="#636b78" fill="#212934"/>
+          <path id="phase-lit" fill="#ebe6d8"/>
+        </svg>
+        <div><b id="phase-name"></b><small id="phase-label"></small></div>
+      </div>
       <div id="ic-live"></div>
+      <div id="ic-stats"></div>
       <div id="related"></div>
     </div>
   </section>

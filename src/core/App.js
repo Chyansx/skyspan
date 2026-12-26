@@ -4,12 +4,13 @@ import { SolarScene } from '../render/SolarScene.js';
 import { EarthDetail, EARTH_R, SHELL, earthFrame, dirEarth } from '../render/EarthDetail.js';
 import { UI } from '../ui/UI.js';
 import { paintPortraits } from '../ui/bodyRail.js';
-import { AU, OBLIQUITY } from '../data/constants.js';
+import { AU } from '../data/constants.js';
 import { BODY_BY_ID } from '../data/bodies.js';
 import { figureExtent } from '../data/figures.js';
 import { LAYERS, LayerManager } from '../data/layers.js';
 import { CITIES, FEATURE_LABELS } from '../data/coastlines.js';
-import { julianDate, norm2pi } from './astro.js';
+import { julianDate } from './astro.js';
+import { lunarPhase } from './ephemeris.js';
 import { earthQuat, earthQuatInv } from './orientation.js';
 import { elevationAt, elevationLabel, primeRelief } from './terrain.js';
 
@@ -1370,56 +1371,21 @@ export class App {
     this.ui.setTime(this.jd);
     this.ui.setRefine(surface && this.detail.busyState);
 
-    // 信息卡实时距离
-    if (this.layers.get('uiInfo')) {
-      const rec = this.solar.bodies.get(this.focusId);
-      if (rec) {
-        const p = rec.root.position;
-        const earthP = this.solar.bodies.get('earth').root.position;
-        const rAU = p.length() / AU;
-        let live = '';
-        if (this.focusId === 'sun') live = `日地距 ${(earthP.length() / AU).toFixed(3)} AU`;
-        else if (this.focusId === 'earth') live = `日心距 ${rAU.toFixed(3)} AU`;
-        else {
-          const dE = p.distanceTo(earthP);
-          live = `日心距 ${rAU.toFixed(3)} AU · 距地 ${fmtDistance(dE)}`;
-        }
-        if (this.focusId === 'moon') {
-          const phase = this.moonPhase();
-          if (phase) live += ` · ${phase}`;
-        }
-        const origin = rec.isMoon ? this.solar.bodies.get(rec.body.parent) : null;
-        const distance = origin ? p.distanceTo(origin.root.position) : this.focusId === 'sun' ? earthP.length() : p.length();
-        const label = origin ? '距' + origin.body.name : this.focusId === 'sun' ? '距地球' : '距太阳';
-        this.ui.setInfoLive(live, label, fmtDistance(distance), this.jd);
-      }
+    // 保持面板和轨道小图同步，包括暂停时在紧凑视图中展开资料。
+    const rec = this.solar.bodies.get(this.focusId);
+    if (this.layers.get('uiInfo') && rec) {
+      const p = rec.root.position;
+      const earth = this.solar.bodies.get('earth').root.position;
+      const sun = this.focusId === 'sun';
+      const parent = rec.isMoon ? this.solar.bodies.get(rec.body.parent) : null;
+      const distance = parent ? p.distanceTo(parent.root.position) : sun ? earth.length() : p.length();
+      const label = parent ? '距' + parent.body.name : sun ? '距地球' : '距太阳';
+      const solar = ((sun ? earth.length() : p.length()) / AU).toFixed(3) + ' AU';
+      const live = sun ? '距地球 ' + solar : '距太阳 ' + solar +
+        (this.focusId !== 'earth' ? ' · 距地球 ' + fmtDistance(p.distanceTo(earth)) : '');
+      const phase = rec.moonData ? lunarPhase(rec.moonData, earth) : null;
+      this.ui.setInfoLive(live, label, fmtDistance(distance), this.jd, phase);
     }
-  }
-
-  /** 月相：照亮比例 + 名称（基于真实日-地-月几何） */
-  moonPhase() {
-    const moonRec = this.solar.bodies.get('moon');
-    const m = moonRec && moonRec.moonData;
-    if (!m) return '';
-    const e = this.solar.bodies.get('earth').root.position;
-    // J2000 黄道坐标：地心太阳方向 = -地球日心位置
-    const ce = Math.cos(OBLIQUITY), se = Math.sin(OBLIQUITY);
-    const yeq = -e.z, zeq = e.y;                 // 赤道坐标分量
-    const ye = yeq * ce + zeq * se;              // 黄道 y 分量
-    const lonSun = Math.atan2(-ye, -e.x);        // 地心太阳黄经
-    const d = norm2pi(m.lon - lonSun);
-    // 在月心取指向地球和太阳的夹角。照亮比例为 (1 + cos i) / 2。
-    const sx = -e.x-m.vec.x, sy = -e.y-m.vec.y, sz = -e.z-m.vec.z;
-    const cosPhase = -(m.vec.x*sx + m.vec.y*sy + m.vec.z*sz) / (m.dist * Math.hypot(sx,sy,sz));
-    const k = (1 + Math.max(-1,Math.min(1,cosPhase))) / 2;
-    const names = d < Math.PI * 0.125 || d > Math.PI * 1.875 ? '新月'
-      : d < Math.PI * 0.375 ? '娥眉月'
-      : d < Math.PI * 0.625 ? '上弦月'
-      : d < Math.PI * 0.875 ? '盈凸月'
-      : d < Math.PI * 1.125 ? '满月'
-      : d < Math.PI * 1.375 ? '亏凸月'
-      : d < Math.PI * 1.625 ? '下弦月' : '残月';
-    return `月相 ${names}（照亮 ${Math.round(k * 100)}%）`;
   }
 
   // 细节网格上的文字会在倾斜或高纬度时变形。标注直接投影到屏幕，
@@ -1514,7 +1480,7 @@ export class App {
   /** 数字键快捷聚焦：0 太阳 1-8 行星（水金地火木土天海） 9 地球 */
   focusByDigit(d) {
     const order = ['sun', 'mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'earth'];
-    const id = order[+d === 0 ? 0 : +d === 9 ? 9 : +d];
+    const id = order[+d];
     if (this.solar.bodies.has(id)) this.focus(id);
   }
 

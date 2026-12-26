@@ -492,7 +492,7 @@ export class SolarScene {
             const o = iauOrientation('moon', jd);
             orientPole(mesh.quaternion, o).multiply(tmpQ.setFromAxisAngle(UP, o.w));
           } else {
-            // 其余卫星：在母星真实赤道面内按周期运动，倾角相对母星赤道
+            // 轨道基向量已包含倾角（如海卫一的逆行），周期取正值。
             const th = ((jd - J2000) / body.period) * Math.PI * 2 + (body.phase || 0);
             const ct = Math.cos(th), st = Math.sin(th);
             const { e1, eOrbit } = rec.basis;

@@ -17,7 +17,7 @@ export const PLANETS = [
     a:0.38709927, da:0.00000037, e:0.20563593, de:0.00001906,
     i:7.00497902, di:-0.00594749, L:252.25032350, dL:149472.67411175,
     peri:77.45779628, dperi:0.16047689, node:48.33076593, dnode:-0.12534081,
-    desc:'太阳系最小、最靠近恒星的行星。表面遍布撞击坑，昼夜温差超过 600 °C，几乎没有大气。'
+    desc:'水星离太阳最近。这里几乎没有大气留住热量，从白昼到黑夜，地面温度能相差 600 °C 以上。'
   },
   {
     id:'venus', name:'金星', en:'Venus', type:'planet', naifId:299,
@@ -26,7 +26,7 @@ export const PLANETS = [
     a:0.72333566, da:0.00000390, e:0.00677672, de:-0.00004107,
     i:3.39467605, di:-0.00078890, L:181.97909950, dL:58517.81538729,
     peri:131.60246718, dperi:0.00268329, node:76.67984255, dnode:-0.27769418,
-    desc:'浓密的二氧化碳大气与硫酸云包裹全球，温室效应使表面高达约 464 °C。自转逆行且慢于公转。'
+    desc:'金星的云层厚得看不见地面。云下是浓密的二氧化碳大气，地表温度约 464 °C。它逆向自转，转一圈比绕太阳一圈还慢。'
   },
   {
     id:'earth', name:'地球', en:'Earth', type:'planet', naifId:399,
@@ -35,7 +35,7 @@ export const PLANETS = [
     a:1.00000261, da:0.00000562, e:0.01671123, de:-0.00004392,
     i:-0.00001531, di:-0.01294668, L:100.46457166, dL:35999.37244981,
     peri:102.93768193, dperi:0.32327364, node:0.0, dnode:0.0,
-    desc:'海洋覆盖了地球约 71% 的表面。地轴倾斜约 23.4°，地球绕太阳公转时，南北半球轮流迎来夏天。'
+    desc:'海洋覆盖了地球约 71% 的表面。昼夜的交界处叫晨昏线。从六月到十二月，北极一带会逐渐从日照的一侧转入黑夜。'
   },
   {
     id:'mars', name:'火星', en:'Mars', type:'planet', naifId:499,
@@ -44,7 +44,7 @@ export const PLANETS = [
     a:1.52371034, da:0.00001847, e:0.09339410, de:0.00007882,
     i:1.84969142, di:-0.00813131, L:-4.55343205, dL:19140.30268499,
     peri:-23.94362959, dperi:0.44441088, node:49.55953891, dnode:-0.29257343,
-    desc:'红色源自表面氧化铁。拥有太阳系最高的奥林帕斯山（约 22 km）与最长的水手号峡谷，两极存在水冰与干冰。'
+    desc:'火星地表的铁氧化物让沙尘呈现红色。赤道附近的水手号峡谷横贯大片高原，再往西就是高约 22 公里的奥林帕斯山。'
   },
   {
     id:'jupiter', name:'木星', en:'Jupiter', type:'planet', naifId:599,
@@ -53,7 +53,7 @@ export const PLANETS = [
     a:5.20288700, da:-0.00011607, e:0.04838624, de:-0.00013253,
     i:1.30439695, di:-0.00183714, L:34.39644051, dL:3034.74612775,
     peri:14.72847983, dperi:0.21252668, node:100.47390909, dnode:0.20469106,
-    desc:'太阳系最大的行星，质量是其余七大行星总和的 2.5 倍。大红斑是持续数百年的巨型反气旋风暴。'
+    desc:'木星相邻的云带常常朝相反的方向流动。南半球那片椭圆形的红色云团就是大红斑，一场持续了上百年的反气旋风暴。'
   },
   {
     id:'saturn', name:'土星', en:'Saturn', type:'planet', naifId:699,
@@ -62,7 +62,7 @@ export const PLANETS = [
     a:9.53667594, da:-0.00125060, e:0.05386179, de:-0.00050991,
     i:2.48599187, di:0.00193609, L:49.95424423, dL:1222.49362201,
     peri:92.59887831, dperi:-0.41897216, node:113.66242448, dnode:-0.28867794,
-    desc:'土星环由无数冰粒组成，颗粒有的细如沙尘，有的大如山丘。主环宽达数万公里，多数地方却只有几十米厚。'
+    desc:'土星环主要由冰粒组成。环面上那道较宽的暗带叫卡西尼缝。沿着环的边缘看过去，宽达数万公里的主环会缩成一条细线。'
   },
   {
     id:'uranus', name:'天王星', en:'Uranus', type:'planet', naifId:799,
@@ -71,7 +71,7 @@ export const PLANETS = [
     a:19.18916464, da:-0.00196176, e:0.04725744, de:-0.00004397,
     i:0.77263783, di:-0.00242939, L:313.23810451, dL:428.48202785,
     peri:170.95427630, dperi:0.40805281, node:74.01692503, dnode:0.04240589,
-    desc:'冰巨星，自转轴几乎躺倒在轨道面上（97.77°），季节极端。甲烷吸收红光使其呈青蓝色。'
+    desc:'天王星的自转轴和轨道法线相差约 98°。每逢至日，一极几乎正对着太阳，另一极则陷入漫长的黑夜。'
   },
   {
     id:'neptune', name:'海王星', en:'Neptune', type:'planet', naifId:899,
@@ -92,7 +92,7 @@ export const DWARF_PLANETS = [
     rotation:-6.3872, tilt:122.53, period:90560, temp:-229, gravity:0.62, moons:5,
     a:39.4821, da:0, e:0.24883, de:0, i:17.16, di:0, L:239.08, dL:145.17,
     peri:224.07, dperi:0, node:110.30, dnode:0,
-    desc:'2006 年被重新归类为矮行星。轨道偏心率大且与黄道倾角 17°，表面覆盖氮冰平原与甲烷冰山脉。'
+    desc:'冥王星表面的心形亮区有一半是氮冰平原。平原边缘耸立着坚硬的水冰山脉，在那里的低温下，水冰能像岩石一样支撑山体。'
   },
   {
     id:'ceres', name:'谷神星', en:'Ceres', type:'dwarf',
@@ -100,7 +100,7 @@ export const DWARF_PLANETS = [
     rotation:0.3781, tilt:4.0, period:1681.6, temp:-105, gravity:0.28, moons:0,
     a:2.7675, da:0, e:0.07582, de:0, i:10.593, di:0, L:95.99, dL:7816.5,
     peri:73.60, dperi:0, node:80.39, dnode:0,
-    desc:'小行星带中最大的天体，也是唯一位于内太阳系的矮行星。地下可能存在冰层与卤水。'
+    desc:'谷神星是火星和木星之间最大的天体。奥卡托撞击坑里的白色亮斑是盐类沉积，可能来自曾经涌上地表的卤水。'
   },
   {
     id:'eris', name:'阋神星', en:'Eris', type:'dwarf',
@@ -108,7 +108,7 @@ export const DWARF_PLANETS = [
     rotation:15.79, tilt:78, period:203830, temp:-243, gravity:0.82, moons:1,
     a:67.864, da:0, e:0.43607, de:0, i:44.04, di:0, L:20.0, dL:64.52,
     peri:151.60, dperi:0, node:35.95, dnode:0,
-    desc:'质量与冥王星相当，轨道远至 97 AU。它的发现直接促使国际天文联合会重新定义「行星」。'
+    desc:'阋神星的直径略小于冥王星，质量却更大。它沿一条狭长的轨道运行，最远时离太阳约 97 个天文单位。'
   },
   {
     id:'makemake', name:'鸟神星', en:'Makemake', type:'dwarf',
@@ -116,7 +116,7 @@ export const DWARF_PLANETS = [
     rotation:0.95, tilt:0, period:112900, temp:-239, gravity:0.5, moons:1,
     a:45.43, da:0, e:0.161, de:0, i:28.98, di:0, L:195.0, dL:116.5,
     peri:295.60, dperi:0, node:79.60, dnode:0,
-    desc:'柯伊伯带中的亮矮行星，表面被甲烷冰覆盖，呈红棕色。'
+    desc:'鸟神星位于海王星轨道之外。天文学家在它反射的阳光中辨认出了甲烷冰的吸收谱线。'
   },
   {
     id:'haumea', name:'妊神星', en:'Haumea', type:'dwarf',
@@ -124,7 +124,7 @@ export const DWARF_PLANETS = [
     rotation:0.163, tilt:0, period:103700, temp:-241, gravity:0.4, moons:2,
     a:43.13, da:0, e:0.196, de:0, i:28.21, di:0, L:210.0, dL:126.8,
     peri:239.00, dperi:0, node:122.20, dnode:0,
-    desc:'因高速自转（3.9 小时）被拉成椭球状，是已知外形最扁的太阳系天体，还拥有一道细环。'
+    desc:'妊神星约 3.9 小时就自转一圈。快速自转使它沿赤道方向拉长，转动时朝向我们的面积不断变化，亮度也随之起伏。'
   }
 ];
 
@@ -136,7 +136,7 @@ export const MINOR_BODIES = [
     rotation:0.2226, tilt:29, period:1325.9, temp:-60, gravity:0.22, moons:0,
     a:2.3615, da:0, e:0.0887, de:0, i:7.14, di:0, L:108.0, dL:9938,
     peri:254.0, dperi:0, node:103.8, dnode:0,
-    desc:'小行星带中质量第二大的天体，表面有巨大的雷亚希尔维亚撞击坑（直径约 500 km）。'
+    desc:'灶神星的南极有一个直径约 500 公里的撞击盆地。撞击抛出的碎片散落到太空，其中一些最终以陨石的形式落到地球。'
   },
   {
     id:'pallas', name:'智神星', en:'Pallas', type:'minor',
@@ -144,7 +144,7 @@ export const MINOR_BODIES = [
     rotation:0.3256, tilt:84, period:1686.6, temp:-70, gravity:0.21, moons:0,
     a:2.772, da:0, e:0.231, de:0, i:34.84, di:0, L:60.0, dL:7814,
     peri:310.0, dperi:0, node:173.1, dnode:0,
-    desc:'小行星带第三大天体，轨道倾角高达 34.8°，表面布满撞击坑。'
+    desc:'智神星的轨道相对黄道倾斜约 35°。它与其他小行星相撞时的速度往往很高，表面留下了密集的撞击坑。'
   },
   {
     id:'hygiea', name:'健神星', en:'Hygiea', type:'minor',
@@ -152,7 +152,7 @@ export const MINOR_BODIES = [
     rotation:0.571, tilt:0, period:2036.7, temp:-100, gravity:0.17, moons:0,
     a:3.1415, da:0, e:0.117, de:0, i:3.83, di:0, L:320.0, dL:6492,
     peri:342.9, dperi:0, node:283.2, dnode:0,
-    desc:'小行星带第四大天体，碳质表面极暗，可能是近乎球形的矮行星候选者。'
+    desc:'健神星反射的阳光很少，表面显得暗淡。望远镜拍到的轮廓接近球形，这在小行星带里并不多见。'
   }
 ];
 
@@ -164,7 +164,7 @@ export const COMETS = [
     rotation:2.2, tilt:0, period:27510, temp:-70, gravity:0.0001, moons:0,
     a:17.834, da:0, e:0.96714, de:0, i:162.26, di:0, L:236.15, dL:477.9,
     peri:169.75, dperi:0, node:58.42, dnode:0,
-    desc:'最著名的短周期彗星，约 76 年回归一次。上一次过近日点是 1986 年，下一次为 2061 年。'
+    desc:'哈雷彗星沿逆行轨道绕太阳运行。它上一次经过近日点是在 1986 年，预计下一次是在 2061 年。'
   },
   {
     id:'encke', name:'恩克彗星', en:'2P/Encke', type:'comet',
@@ -172,7 +172,7 @@ export const COMETS = [
     rotation:0.5, tilt:0, period:1204, temp:-40, gravity:0.0001, moons:0,
     a:2.2155, da:0, e:0.8483, de:0, i:11.78, di:0, L:237.8, dL:10935,
     peri:161.12, dperi:0, node:334.57, dnode:0,
-    desc:'公转周期最短的知名彗星（3.3 年），轨道完全位于木星轨道以内，形成了金牛座流星雨。'
+    desc:'恩克彗星约 3.3 年就绕太阳一圈。地球穿过与它有关的碎屑流时，我们能看到金牛座流星雨。'
   },
   {
     id:'67p', name:'楚留莫夫-格拉希门克彗星', en:'67P/C-G', type:'comet',
@@ -180,58 +180,58 @@ export const COMETS = [
     rotation:0.53, tilt:0, period:2356, temp:-70, gravity:0.0001, moons:0,
     a:3.463, da:0, e:0.641, de:0, i:7.04, di:0, L:30.0, dL:5580,
     peri:62.93, dperi:0, node:50.15, dnode:0,
-    desc:'「罗塞塔」号与「菲莱」着陆器的目标彗星，2014 年人类首次软着陆于彗核表面。'
+    desc:'彗核由大小不同的两部分组成，中间连着一道狭窄的颈部。2014 年，菲莱着陆器从罗塞塔探测器分离，在这颗彗星上着陆。'
   }
 ];
 
 // 卫星：parent, a(m 半长轴), radius(m), period(天, 负=逆行), i(deg, 相对母星赤道/黄道), phase(rad)
 export const MOONS = [
   { id:'moon', name:'月球', en:'Moon', parent:'earth', a:384400e3, radius:1737.4e3, period:27.3217, i:5.145, phase:0.6, color:0xbdbab4, mass:7.342e22, temp:-20, gravity:1.62,
-    desc:'地球唯一的天然卫星，潮汐锁定，以同一面朝向地球。它的引力造就了地球的潮汐。' },
+    desc:'月球上颜色较深的平原叫月海，那里曾有熔岩流过。月球自转一周和绕地球公转一周的时间相同，所以从地球上总能看到大致相同的一面。' },
   { id:'phobos', name:'火卫一', en:'Phobos', parent:'mars', a:9376e3, radius:11.1e3, period:0.31891, i:1.09, phase:1.1, color:0x8f8478, mass:1.07e16, temp:-40, gravity:0.0057,
-    desc:'形状不规则的小卫星，轨道以每百年约 1.8 米的速度衰减，终将撞向火星或碎裂成环。' },
+    desc:'火卫一绕火星一周比火星自转一周还快。从火星表面看，它从西边升起，向东边落下。' },
   { id:'deimos', name:'火卫二', en:'Deimos', parent:'mars', a:23463e3, radius:6.2e3, period:1.26244, i:1.79, phase:4.2, color:0x9a9084, mass:1.48e15, temp:-40, gravity:0.003,
-    desc:'火星较小的外侧卫星，表面平滑，被细粒风化层覆盖。' },
+    desc:'火卫二比火卫一更小，离火星也更远。细碎的尘土填平了部分撞击坑，让表面看起来较为平缓。' },
   { id:'amalthea', name:'木卫五', en:'Amalthea', parent:'jupiter', a:181400e3, radius:83.5e3, period:0.49818, i:0.38, phase:2.3, color:0xb06a55, mass:2.08e18, temp:-150, gravity:0.02,
-    desc:'木星内侧的小卫星，呈红棕色，是太阳系中最红的物体之一。' },
+    desc:'木卫五的长轴明显长于短轴。它靠近木星，表面被撞击扬起的尘埃会进入木星的环系。' },
   { id:'io', name:'木卫一', en:'Io', parent:'jupiter', a:421800e3, radius:1821.6e3, period:1.76914, i:0.05, phase:0.3, color:0xe8cd6b, mass:8.932e22, temp:-143, gravity:1.80,
-    desc:'太阳系中火山活动最剧烈的天体，拥有 400 多座活火山，表面被硫化合物染成黄橙色。' },
+    desc:'木星的引力使木卫一反复形变，产生的热量维持着频繁的火山活动。熔岩和硫的化合物给地表留下了深浅不同的斑块。' },
   { id:'europa', name:'木卫二', en:'Europa', parent:'jupiter', a:671100e3, radius:1560.8e3, period:3.55118, i:0.47, phase:1.9, color:0xd8c7a8, mass:4.80e22, temp:-171, gravity:1.31,
-    desc:'冰壳之下藏着全球性液态海洋，是寻找地外生命最有希望的地点之一。' },
+    desc:'木卫二的冰壳上交错着红褐色条纹。磁场测量表明，冰壳下很可能有一片含盐的液态海洋。' },
   { id:'ganymede', name:'木卫三', en:'Ganymede', parent:'jupiter', a:1070400e3, radius:2634.1e3, period:7.15455, i:0.20, phase:3.5, color:0x9c8e7d, mass:1.482e23, temp:-163, gravity:1.43,
-    desc:'太阳系最大的卫星（比水星还大），也是唯一拥有自身磁场的卫星。' },
+    desc:'木卫三的直径超过水星。伽利略号飞近它时，探测到了这颗卫星自身产生的磁场。' },
   { id:'callisto', name:'木卫四', en:'Callisto', parent:'jupiter', a:1882700e3, radius:2410.3e3, period:16.6890, i:0.19, phase:5.1, color:0x7c7268, mass:1.076e23, temp:-139, gravity:1.24,
-    desc:'太阳系中撞击坑最密集的天体之一，表面数十亿年未曾改变。' },
+    desc:'木卫四表面到处是撞击坑。许多古老的坑至今仍然可见，说明这里很少发生大范围的地表更新。' },
   { id:'mimas', name:'土卫一', en:'Mimas', parent:'saturn', a:185540e3, radius:198.2e3, period:0.94242, i:1.57, phase:0.9, color:0xd6d4cf, mass:3.75e19, temp:-200, gravity:0.064,
-    desc:'巨大的赫歇尔撞击坑使它看起来像《星球大战》中的死星。' },
+    desc:'赫歇尔撞击坑在土卫一的冰面上格外醒目。坑底中央耸立着一座高峰，是撞击后地层回弹留下的痕迹。' },
   { id:'enceladus', name:'土卫二', en:'Enceladus', parent:'saturn', a:237950e3, radius:252.1e3, period:1.37022, i:1.94, phase:2.8, color:0xe8eef0, mass:1.08e20, temp:-198, gravity:0.113,
-    desc:'南极虎纹裂缝喷出巨大的水冰羽流，冰壳下存在全球性海洋。' },
+    desc:'土卫二南极有几道平行的裂缝。冰粒和水蒸气从这里喷入太空，其中一部分补充了土星的 E 环。' },
   { id:'tethys', name:'土卫三', en:'Tethys', parent:'saturn', a:294670e3, radius:531.1e3, period:1.88780, i:1.09, phase:4.4, color:0xd8d6d0, mass:6.17e20, temp:-187, gravity:0.145,
-    desc:'几乎完全由水冰构成，表面有巨大的奥德修斯撞击坑与伊萨卡峡谷。' },
+    desc:'土卫三的密度接近水冰。巨大的奥德修斯撞击坑和绵延的伊萨卡峡谷都留在它的冰面上。' },
   { id:'dione', name:'土卫四', en:'Dione', parent:'saturn', a:377420e3, radius:561.4e3, period:2.73692, i:0.02, phase:5.6, color:0xc9c7c2, mass:1.096e21, temp:-186, gravity:0.232,
-    desc:'表面有明亮的冰崖网络，可能存在稀薄的氧气外逸层。' },
+    desc:'早期照片上，土卫四有一缕缕白色条纹。卡西尼号靠近后才看清，那是冰壳断裂后露出的明亮崖壁。' },
   { id:'rhea', name:'土卫五', en:'Rhea', parent:'saturn', a:527040e3, radius:763.8e3, period:4.51821, i:0.35, phase:1.4, color:0xb5ab9c, mass:2.307e21, temp:-174, gravity:0.264,
-    desc:'土星第二大卫星，主要由水冰组成，表面布满撞击坑。' },
+    desc:'土卫五是土星第二大的卫星。表面古老的撞击坑彼此重叠，有些坑的边缘已被后来的撞击削去。' },
   { id:'titan', name:'土卫六', en:'Titan', parent:'saturn', a:1221870e3, radius:2574.7e3, period:15.9454, i:0.33, phase:3.1, color:0xd8a840, mass:1.345e23, temp:-179, gravity:1.352,
-    desc:'拥有浓密氮气大气与液态甲烷湖泊，是太阳系唯一有活跃地表液体循环的卫星。' },
+    desc:'土卫六的橙色雾霾遮住了地面。雷达穿透雾霾，在两极附近找到了湖泊和海洋，里面盛着液态甲烷和乙烷。' },
   { id:'iapetus', name:'土卫八', en:'Iapetus', parent:'saturn', a:3560840e3, radius:735.6e3, period:79.3215, i:15.47, phase:5.9, color:0x9c8e7d, mass:1.806e21, temp:-143, gravity:0.223,
-    desc:'一半亮白、一半乌黑的双色卫星，赤道上还有一道高达 20 km 的山脊。' },
+    desc:'土卫八沿轨道前进的一面颜色深，另一面却很亮。赤道附近还有一道山脊，局部高度可达 20 公里。' },
   { id:'miranda', name:'天卫五', en:'Miranda', parent:'uranus', a:129900e3, radius:235.8e3, period:1.41348, i:4.23, phase:0.4, color:0xb8bcc0, mass:6.6e19, temp:-187, gravity:0.079,
-    desc:'表面由拼图般的峡谷、冰崖与阶梯地形组成，是天王星系统最奇特的天体。' },
+    desc:'天卫五表面既有古老的撞击坑，也有边缘分明的槽沟和峭壁。一些相邻地块的纹路方向截然不同。' },
   { id:'ariel', name:'天卫一', en:'Ariel', parent:'uranus', a:190900e3, radius:578.9e3, period:2.52038, i:0.26, phase:1.7, color:0xcfd3d6, mass:1.35e21, temp:-208, gravity:0.269,
-    desc:'天王星系统中最亮的卫星，表面有大量裂谷与年轻的冰流地貌。' },
+    desc:'天卫一的冰面被许多峡谷切开。部分谷底平整、撞击坑少，可能曾有物质从内部涌上来。' },
   { id:'umbriel', name:'天卫二', en:'Umbriel', parent:'uranus', a:266000e3, radius:584.7e3, period:4.14418, i:0.20, phase:3.2, color:0x8e9296, mass:1.17e21, temp:-198, gravity:0.23,
-    desc:'天王星系统中最暗的卫星，表面古老且布满撞击坑，北极有一圈神秘亮环。' },
+    desc:'天卫二是天王星几颗大卫星中最暗的一颗。赤道附近有一道醒目的白环，位于乌文达撞击坑内。' },
   { id:'titania', name:'天卫三', en:'Titania', parent:'uranus', a:435910e3, radius:788.4e3, period:8.70587, i:0.34, phase:4.6, color:0xb8bcc0, mass:3.4e21, temp:-203, gravity:0.379,
-    desc:'天王星最大的卫星，表面有巨大的墨西拿峡谷（长约 1500 km）。' },
+    desc:'天卫三是天王星最大的卫星。长约 1500 公里的墨西拿峡谷横切冰壳，留下了地表曾经伸展的痕迹。' },
   { id:'oberon', name:'天卫四', en:'Oberon', parent:'uranus', a:583520e3, radius:761.4e3, period:13.4632, i:0.06, phase:2.1, color:0xa8acb0, mass:3.08e21, temp:-203, gravity:0.346,
-    desc:'天王星最外侧的大卫星，表面布满暗色物质与明亮的撞击坑。' },
+    desc:'在天王星的几颗大卫星中，天卫四离母星最远。许多撞击坑周围有明亮的射纹，坑底却很暗。' },
   { id:'proteus', name:'海卫八', en:'Proteus', parent:'neptune', a:117647e3, radius:210e3, period:1.12231, i:0.04, phase:1.0, color:0x8f9396, mass:4.4e19, temp:-220, gravity:0.023,
-    desc:'形状不规则，反照率极低，是太阳系中最暗的天体之一。' },
-  { id:'triton', name:'海卫一', en:'Triton', parent:'neptune', a:354759e3, radius:1353.4e3, period:-5.87685, i:156.9, phase:2.6, color:0xc9bcd0, mass:2.14e22, temp:-235, gravity:0.779,
-    desc:'沿逆行轨道公转，很可能是被海王星俘获的柯伊伯带天体。南极有正在喷发的氮气冰火山。' },
+    desc:'海卫八的低反照率让它很难从海王星的强光旁被辨认出来。它的轮廓有明显的棱角。' },
+  { id:'triton', name:'海卫一', en:'Triton', parent:'neptune', a:354759e3, radius:1353.4e3, period:5.87685, i:156.9, phase:2.6, color:0xc9bcd0, mass:2.14e22, temp:-235, gravity:0.779,
+    desc:'海卫一沿着与海王星自转相反的方向公转，可能是被俘获的天体。旅行者二号曾在它的南半球拍到暗色喷流。' },
   { id:'charon', name:'冥卫一', en:'Charon', parent:'pluto', a:19591e3, radius:606e3, period:6.3872, i:0.08, phase:0.8, color:0x9e9a95, mass:1.586e21, temp:-220, gravity:0.288,
-    desc:'相对冥王星而言体积巨大（直径超过一半），二者构成双矮行星系统，互相潮汐锁定。' }
+    desc:'冥王星和冥卫一互相潮汐锁定。站在冥王星朝向冥卫一的那一面，几乎总能在天空的同一位置看见它。' }
 ];
 
 // 太阳
@@ -239,7 +239,7 @@ export const SUN = {
   id:'sun', name:'太阳', en:'Sun', type:'star', naifId:10,
   radius:695700e3, mass:M_SUN, color:0xffd366, rotation:25.05, albedo:1,
   temp:5505, gravity:274, moons:0, period:0,
-  desc:'占太阳系总质量约 99.86% 的 G2V 主序星。核心每秒将约 6 亿吨氢聚变为氦，表面温度约 5500 °C。'
+  desc:'我们看到的太阳圆面叫光球。黑子的温度比周围低，因而显得暗。日全食时，月球遮住光球，外围的日冕便显露出来。'
 };
 
 // 小行星带参数（程序化）
