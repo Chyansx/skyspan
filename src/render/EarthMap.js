@@ -284,7 +284,7 @@ export class EarthMap {
   drawNightLights(ctx) {
     const { lonS, sl, cl } = this.solarState(this.jd);
     const px = this.pxPerRad * Math.PI / 180;
-    const spread = Math.min(126, 5 + px * 0.28);
+    const spread = Math.min(115, 5 + px * 0.25);
     const sp = this.lightSprite();
     const nc = this._nc || (this._nc = decodeNightCities());
     ctx.save();
@@ -296,10 +296,10 @@ export class EarthMap {
       const night = this.nightAt(lon, lat, lonS, sl, cl);
       if (night <= 0.02) continue;
       const halo = spread * (0.14 + 0.86 * pw * pw);
-      const r = (2.6 + 6.2*pw) * Math.min(1, 0.38 + px / 72);
-      ctx.globalAlpha = night * (0.09 + 0.31 * pw);
+      const r = (1.5 + 5.2*pw) * Math.min(1, 0.38 + px / 72);
+      ctx.globalAlpha = night * (0.07 + 0.23 * pw);
       ctx.drawImage(sp, x-halo, y-halo, 2*halo, 2*halo);
-      ctx.globalAlpha = night * (0.40 + 0.46*pw);
+      ctx.globalAlpha = night * (0.22 + 0.51*pw);
       ctx.drawImage(sp, x-r, y-r, 2*r, 2*r);
     }
     ctx.restore();
@@ -314,15 +314,22 @@ export class EarthMap {
       const rng = mulberry32(1279);
       const sp = this.lightSprite();
       c.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 720; i++) {
+      // 沿两条局部街区方向布置灯点，保留明暗不同的街巷和少量零散光源。
+      // 这里只生成灯光的疏密纹理，实际路网使用独立的公路数据。
+      for (let i = 0; i < 490; i++) {
         const x = rng()*512, y = rng()*512;
-        const count = 2 + rng()*12;
-        for (let j=0; j<count; j++) {
-          const u = (x + (rng()-0.5)*30 + 512) % 512;
-          const v = (y + (rng()-0.5)*30 + 512) % 512;
-          const r = 1.5 + rng()*4.5;
-          c.globalAlpha = 0.28 + rng()*0.69;
-          c.drawImage(sp,u-r,v-r,r*2,r*2);
+        const angle = rng() * Math.PI;
+        const a = Math.cos(angle), b = Math.sin(angle);
+        const count = 5 + rng()*21;
+        const gain = 0.25 + rng()*0.7;
+        for (let j = 0; j < count; j++) {
+          const along = (rng() - 0.5) * 38;
+          const across = Math.round((rng() - 0.5) * 3) * 5 + rng() - 0.5;
+          const u = (x + along*a - across*b + 512) % 512;
+          const v = (y + along*b + across*a + 512) % 512;
+          const r = 1.4 + rng()*3.7;
+          c.globalAlpha = gain * (0.4 + rng()*0.6);
+          c.drawImage(sp, u-r, v-r, r*2, r*2);
         }
       }
       this._urbanTile = tile;
@@ -337,6 +344,22 @@ export class EarthMap {
       (this.w/2 - this.cam.lon*px) % size, (this.h/2 + this.cam.lat*px) % size
     ]));
     return pattern;
+  }
+
+  // 在小画布上汇集建成区的散射光，放大时自然过渡。保留全分辨率的灯点，
+  // 轮廓内的小块街区不会被一起模糊，夜景也不会露出整块矢量填色的硬边。
+  urbanGlow(s) {
+    const size = Math.max(5, Math.min(28, s * 0.052));
+    const c = this._urbanGlow ??= document.createElement('canvas').getContext('2d');
+    const w = Math.ceil(this.w / size), h = Math.ceil(this.h / size);
+    if (c.canvas.width !== w || c.canvas.height !== h) {
+      c.canvas.width = w;
+      c.canvas.height = h;
+    }
+    c.setTransform(w / this.w, 0, 0, h / this.h, 0, 0);
+    c.clearRect(0, 0, this.w, this.h);
+    c.fillStyle = '#ffae55';
+    return c;
   }
 
   drawWorldLayer(ctx, img, alpha) {
@@ -611,9 +634,9 @@ export class EarthMap {
       for (let nightPass = 0; nightPass <= 1; nightPass++) {
         if (nightPass && !dnOn) break;
         ctx.strokeStyle = major
-          ? (nightPass ? `rgba(255,205,139,${0.54 * fade})` : `rgba(238,226,198,${0.44 * fade})`)
-          : (nightPass ? `rgba(255,184,119,${0.31 * fade})` : `rgba(214,206,188,${0.26 * fade})`);
-        ctx.lineWidth = baseW * (major ? 1.5 : 0.82);
+          ? (nightPass ? `rgba(255,196,128,${0.31 * fade})` : `rgba(238,226,198,${0.44 * fade})`)
+          : (nightPass ? `rgba(255,180,105,${0.18 * fade})` : `rgba(214,206,188,${0.26 * fade})`);
+        ctx.lineWidth = baseW * (major ? 1.5 : 0.82) * (nightPass ? 0.7 : 1);
         ctx.beginPath();
         let any = false;
         for (let i = 0; i < roads.length; i++) {
@@ -638,8 +661,8 @@ export class EarthMap {
         if (any) {
           if (nightPass) {
             ctx.save();
-            ctx.lineWidth *= 3.2;
-            ctx.strokeStyle = 'rgba(255,147,53,0.09)';
+            ctx.lineWidth *= 4;
+            ctx.strokeStyle = 'rgba(255,159,65,0.07)';
             ctx.globalAlpha = fade;
             ctx.stroke();
             ctx.restore();
@@ -672,6 +695,7 @@ export class EarthMap {
     const fine = Math.min(1, Math.max(0,(s-165)/285));
     const lights = dnOn && grain > 0.05 && fine < 1 ? this.urbanLights(ctx,2) : null;
     const blocks = dnOn && grain > 0.05 && fine > 0 ? this.urbanLights(ctx,0.6) : null;
+    let glow = null;
     ctx.save();
     ctx.globalAlpha = 1;
     for (const poly of getUrbanPolygons()) {
@@ -683,36 +707,43 @@ export class EarthMap {
         if (bb[1] + off < this.cam.lon - halfLon || bb[0] + off > this.cam.lon + halfLon) continue;
         const night = dnOn ? this.nightAt((bb[0] + bb[1]) / 2, (bb[2] + bb[3]) / 2, lonS, sl, cl) : 0;
         const strength = fade * Math.min(1, 0.48 + Math.sqrt(wpx * hpx) / 24);
-        ctx.beginPath();
+        const path = new Path2D();
         for (const ring of [poly.outer, ...poly.holes]) {
           let lx = 1e9, ly = 1e9;
           for (let k = 0; k < ring.length; k++) {
             const x = (ring[k][0] + off - this.cam.lon) * s + this.w / 2;
             const y = this.h / 2 - (ring[k][1] - this.cam.lat) * s;
-            if (k === 0) { ctx.moveTo(x, y); lx = x; ly = y; }
-            else if (Math.abs(x - lx) + Math.abs(y - ly) >= minSeg || k === ring.length - 1) { ctx.lineTo(x, y); lx = x; ly = y; }
+            if (k === 0) { path.moveTo(x, y); lx = x; ly = y; }
+            else if (Math.abs(x - lx) + Math.abs(y - ly) >= minSeg || k === ring.length - 1) { path.lineTo(x, y); lx = x; ly = y; }
           }
-          ctx.closePath();
+          path.closePath();
         }
-        ctx.fillStyle = '#c6b8a5';
-        ctx.globalAlpha = 0.25 * strength * (1 - night);
-        ctx.fill('evenodd');
+        if (night < 1) {
+          ctx.fillStyle = '#c6b8a5';
+          ctx.globalAlpha = 0.25 * strength * (1 - night);
+          ctx.fill(path, 'evenodd');
+        }
         if (night > 0.02) {
-          ctx.fillStyle = '#f4a14d';
-          ctx.globalAlpha = (0.22 - 0.14*grain) * strength * night;
-          ctx.fill('evenodd');
+          glow ??= this.urbanGlow(s);
+          glow.globalAlpha = strength * night;
+          glow.fill(path, 'evenodd');
           if (lights) {
             ctx.fillStyle = lights;
             ctx.globalAlpha = grain * strength * night * (1 - 0.84*fine);
-            ctx.fill('evenodd');
+            ctx.fill(path, 'evenodd');
           }
           if (blocks) {
             ctx.fillStyle = blocks;
             ctx.globalAlpha = grain * strength * night * fine;
-            ctx.fill('evenodd');
+            ctx.fill(path, 'evenodd');
           }
         }
       }
+    }
+    if (glow) {
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.22 - 0.105 * grain;
+      ctx.drawImage(glow.canvas, 0, 0, this.w, this.h);
     }
     ctx.restore();
   }
