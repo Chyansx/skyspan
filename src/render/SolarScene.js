@@ -21,7 +21,7 @@ import { BASINS, FIGURES } from '../data/figures.js';
 import { bodyGeometry } from './figures.js';
 import { sampleLunarOrbit } from './lunarOrbit.js';
 import { buildImpactTexture } from './impacts.js';
-import { buildCloudTexture, buildGalaxyTexture } from './weather.js';
+import { buildSkyTextures } from './skyTextures.js';
 import { EARTH_FRAG, CLOUD_FRAG, ATMOSPHERE_FRAG } from '../shaders/earth.glsl.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -90,14 +90,18 @@ export class SolarScene {
   }
 
   async init(progress) {
-    this.weather = await buildCloudTexture(progress);
-    this._glowTex = this.makeGlowTexture();   // 远处行星/矮行星/彗星的柔光标记
-    const { map: earthTex, lights: earthLights } = await buildEarthTextures(this.renderer.capabilities.getMaxAnisotropy(), progress);
-    this.earthTex = earthTex;
-    this.earthLights = earthLights;
+    await progress('正在生成云层和星空', 0.16);
+    const [{ weather, dust }, { map, lights }] = await Promise.all([
+      buildSkyTextures(),
+      buildEarthTextures(this.renderer.capabilities.getMaxAnisotropy(), progress)
+    ]);
+    this._glowTex = this.makeGlowTexture();
+    this.earthTex = map;
+    this.earthLights = lights;
+    this.weather = weather;
 
     await progress('正在定位天体', 0.91);
-    this.buildStars();
+    this.buildStars(dust);
     this.buildBodies();
     this.buildMoons();
     this.buildBelts();
@@ -124,7 +128,7 @@ export class SolarScene {
   }
 
   /** 星空：真实亮星（Hipparcos/YBSC 星表）+ 程序化暗星 + 银河带 */
-  buildStars() {
+  buildStars(galaxy) {
     const pos = [], col = [], size = [], twk = [];
     const R = 1e12;
 
@@ -200,7 +204,7 @@ export class SolarScene {
     const dust = new THREE.Mesh(
       new THREE.SphereGeometry(R, 64, 32),
       new THREE.MeshBasicMaterial({
-        map: buildGalaxyTexture(), side: THREE.BackSide, depthTest: false, depthWrite: false
+        map: galaxy, side: THREE.BackSide, depthTest: false, depthWrite: false
       })
     );
     dust.renderOrder = -11;

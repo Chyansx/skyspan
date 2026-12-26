@@ -2,6 +2,7 @@
 import { ELEV_DATA_URL, decodeElevBytes } from '../data/elevation.js';
 import { setElevGrid, hasElevGrid } from './terrain.js';
 import { createElevationWorker } from './workers.js';
+import { workerTask } from './workerTask.js';
 
 let _loading = null;
 
@@ -19,30 +20,6 @@ async function readBytes() {
   return res.arrayBuffer();
 }
 
-function decodeInWorker(buf) {
-  return new Promise((resolve, reject) => {
-    let w;
-    try {
-      w = createElevationWorker();
-    } catch (e) { reject(e); return; }
-    const timer = setTimeout(() => { try { w.terminate(); } catch {} reject(new Error('worker timeout')); }, 20000);
-    w.onmessage = (e) => {
-      clearTimeout(timer);
-      try { w.terminate(); } catch {}
-      if (e.data && e.data.ok && e.data.grid) resolve(e.data.grid);
-      else reject(new Error(e.data && e.data.error || 'decode failed'));
-    };
-    w.onerror = (err) => {
-      clearTimeout(timer);
-      try { w.terminate(); } catch {}
-      reject(new Error(err && err.message || 'worker error'));
-    };
-    // 复制一份传 Worker（主线程保留原 buffer 作回退解码）
-    const copy = buf.slice(0);
-    w.postMessage({ buf: copy }, [copy]);
-  });
-}
-
 /**
  * 加载并解码全球高程格网；重复调用复用同一 Promise。
  * 失败会抛出（调用方决定降级或提示）；成功返回格网（Int16Array）。
@@ -54,7 +31,11 @@ export function loadElevation() {
     const buf = await readBytes();
     let grid = null;
     if (typeof Worker !== 'undefined') {
-      try { grid = await decodeInWorker(buf); } catch { /* 回退主线程 */ }
+      try {
+        // 保留本地副本，线程不可用时无需再次加载。
+        const copy = buf.slice(0);
+        grid = (await workerTask(createElevationWorker, { buf: copy }, [copy])).grid;
+      } catch { /* 回退主线程 */ }
     }
     if (!grid) grid = decodeElevBytes(new Uint8Array(buf));
     setElevGrid(grid);

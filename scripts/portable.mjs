@@ -1,4 +1,4 @@
-// 使用同一份入口生成无需本地服务器的 HTML。内嵌样式、数值格网、许可和两个 Worker。
+// 使用同一份入口生成无需本地服务器的 HTML。内嵌样式、数值格网、许可和计算线程。
 import { build, normalizePath } from 'vite';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,7 @@ const { output } = await build({
       embeddedWorkers = true;
       return `
         export { default as createElevationWorker } from './elevationWorker.js?worker&inline';
+        export { default as createSkyWorker } from '../render/skyWorker.js?worker&inline';
         export { default as createPatchWorker } from '../render/patchWorker.js?worker&inline';
       `;
     }

@@ -1,5 +1,4 @@
 // 用周期值噪声生成随地球转动的云量场。云带、卷云和气旋是合成示意，不对应实时天气。
-import * as THREE from 'three';
 import { mulberry32 } from '../core/astro.js';
 
 const clamp = v => Math.min(1, Math.max(0, v));
@@ -19,7 +18,13 @@ export function noiseField(seed) {
   };
 }
 
-export async function buildCloudTexture(progress) {
+export async function buildSkyFields(yieldFrame) {
+  const clouds = await buildCloudField(yieldFrame);
+  const galaxy = await buildGalaxyField(yieldFrame);
+  return { clouds, galaxy };
+}
+
+async function buildCloudField(yieldFrame) {
   const w = 2048, h = w / 2;
   const field = new Uint8Array(w * h);
   const noise = noiseField(4061);
@@ -30,7 +35,7 @@ export async function buildCloudTexture(progress) {
     spin: (i % 2 ? -1 : 1) * (1.5 + random() * 2.5)
   }));
   for (let y = 0; y < h; y++) {
-    if (y % 128 === 0) await progress('正在生成云层', 0.16 + 0.2*y/h);
+    if (yieldFrame && y % 48 === 0) await yieldFrame();
     const lat = (y + 0.5) / h;
     const fy = lat * 0.5;
     const active = storms.filter(s => Math.abs(lat - s.y) < 2 * s.radius);
@@ -67,22 +72,19 @@ export async function buildCloudTexture(progress) {
       field[y*w+x] = Math.round(255 * (density * (1 - polar) + polar * 0.24));
     }
   }
-  const tex = new THREE.DataTexture(field, w, h, THREE.RedFormat);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = true;
-  tex.needsUpdate = true;
-  return tex;
+  return { data:field, width:w, height:h };
 }
 
 // 低频星尘层贴在银道坐标球上。亮星位置仍来自星表，星尘只模拟银河弥散光。
-export function buildGalaxyTexture() {
+async function buildGalaxyField(yieldFrame) {
   const w = 1536, h = 768;
   const pixels = new Uint8Array(w*h*4);
   const noise = noiseField(1871);
   const random = mulberry32(710);
+  // 七档权重仅随频率变化，同一幅银河图共用。
+  const divisors = Array.from({length:7}, (_,i) => Math.pow(2**i,0.34));
   for (let y = 0; y < h; y++) {
+    if (yieldFrame && y % 48 === 0) await yieldFrame();
     const y0 = (y + 0.5) / h - 0.5;
     for (let x = 0; x < w; x++) {
       const u = x / w;
@@ -90,7 +92,7 @@ export function buildGalaxyTexture() {
       const warp = 0.037 * noise(u*16, v*22, 16) + 0.014 * noise(u*64, v*70, 64);
       const d = Math.abs(y0 + warp);
       let knots = 0;
-      for (let k = 8; k <= 512; k *= 2) knots += noise(u*k, v*k*1.4 + 19,k) / Math.pow(k/8, 0.34);
+      for (let i = 0, k = 8; i < 7; i++, k *= 2) knots += noise(u*k, v*k*1.4 + 19,k) / divisors[i];
       const density = (0.55 + clamp(0.5 + knots * 0.23)) * (0.98 + 0.24 * noise(u*4, 1,4));
       const rift = 1 - 0.83 * Math.exp(-Math.abs(y0 + warp * 0.48) * 64);
       const dust = (0.20 * Math.exp(-d*5) + rift * Math.exp(-d*19)) * density;
@@ -102,10 +104,5 @@ export function buildGalaxyTexture() {
       pixels[i+3] = 255;
     }
   }
-  const tex = new THREE.DataTexture(pixels, w, h);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.magFilter = tex.minFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
-  return tex;
+  return { data:pixels, width:w, height:h };
 }
