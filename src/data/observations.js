@@ -6,7 +6,7 @@ export const OBSERVATIONS = [
   ['上弦月', 'First quarter', 't=2024-04-15T19:13Z&focus=moon&from=earth'],
   ['地球晨昏线', 'Terminator', 't=2026-12-24T03:00Z&focus=earth'],
   ['长江口夜景', 'Yangtze estuary', 't=2026-12-24T16:00Z&view=surface&lon=121.27&lat=31.17&zoom=56&on=elevation,cities,places&off=graticule'],
-  ['喜马拉雅山脊', 'Himalayan ridges', 't=2026-03-01T06:00Z&view=surface&lon=86&lat=29&zoom=60&on=elevation,places'],
+  ['喜马拉雅山脊', 'Himalayan ridges', 't=2026-03-01T06:00Z&view=surface&lon=86.46&lat=28.47&zoom=60&tilt=0.32&on=elevation,places&off=graticule'],
   ['火星北极冠', 'North polar cap', 't=2026-10-05T19:54Z&focus=mars&yaw=0.5117&pitch=0.6581'],
   ['谷神星的奥卡托亮斑', 'Occator', 't=2026-12-18T00:54Z&focus=ceres&yaw=-1.7242&pitch=0.2468'],
   ['赫歇尔撞击坑', 'Herschel', 't=2026-12-26T02:38Z&focus=mimas&yaw=-2.4011&pitch=-0.0260'],

@@ -42,7 +42,7 @@ export function earthFrame(lonDeg, latDeg, quat, out) {
 // 把球面足迹换算为等距圆柱纹理的经纬度边界。跨过任一极点就覆盖全部经度，
 // 纬度只须包住这一侧的球冠；在日界线附近使用以当前窗口为中心的经度。
 export function surfaceWindow(cov, st) {
-  const lat = cov.nadLat, lon = cov.nadLon;
+  const { lat, lon } = cov;
   const latitudeSpan = cov.dLat ?? cov.delta / DEG;
   const cap = Math.abs(lat) + latitudeSpan >= 89.99;
   const longitudeSpan = cap ? 180 : cov.dLon ??
@@ -119,12 +119,8 @@ export class EarthDetail {
     this._dirtyAt = (typeof performance !== 'undefined' ? performance.now() : Date.now());
   }
 
-  /**
-   * 可见球面覆盖半径（弧度）+ 星下点：
-   * 以相机位置与取景视锥在球面上的真实交点为依据 —— 近地时窗口≈屏幕足迹（纹理分辨率与屏幕像素匹配），
-   * 视线触及地平线时窗口扩展到完整可见球冠，保证球体轮廓/地平线完整无缝。
-   * 注意：不再叠加固定最小余量，高倍时窗口收紧到真实足迹（每纹素≈ 0.1 m，与屏幕像素同量级）。
-   */
+  // 按画面边缘反投影地表范围。倾斜时，镜头的星下点可能在视野之外，
+  // 用可见范围的中点铺设纹理，避免把细节分给镜头背后的地面。
   coverage(st) {
     const alt = Math.max(1, st.alt);
     const R = EARTH_R + SHELL;
@@ -145,40 +141,62 @@ export class EarthDetail {
     const nadLat = Math.asin(Math.max(-1, Math.min(1, nadir.y))) / DEG;
     const nadLon = Math.atan2(-nadir.z, nadir.x) / DEG;
 
-    const horizon = Math.acos(Math.min(1, R / dcam));
-    const lim = Math.asin(Math.min(1, R / dcam));       // 视线与地平线的夹角（自相机天底方向起）
-    const halfDiag = Math.atan(Math.tan(FOV_HALF) * Math.hypot(1, st.aspect));
-    const axis = halfDiag + tilt;
-    let gamma;
-    if (axis >= lim - 0.0005) gamma = horizon;
-    else gamma = Math.asin(Math.min(1, dcam * Math.sin(axis) / R)) - axis;
-    // 几何足迹 ×1.10 + 2e-6 rad（≈13 m）抗锯齿/边缘余量；不再加 0.0015 rad 固定下限
-    const delta = Math.max(1e-7, Math.min(1.35, gamma * 1.10 + 2e-6));
-    // 视野全部落在地面时，按四条画面边界求足迹，避免手机竖屏或宽屏下
-    // 取整个外接圆带来的纹素浪费。掠过地平线、跨极区时保留球冠上界。
-    if (axis < lim - 0.005 && Math.abs(nadLat) + delta / DEG < 80) {
-      const ct = Math.cos(tilt), stt = Math.sin(tilt);
-      const forward = _forward.copy(n).multiplyScalar(-ct).addScaledVector(gdir, -stt);
-      const up = _up.copy(n).multiplyScalar(stt).addScaledVector(gdir, -ct);
-      const right = _right.crossVectors(n, gdir);
-      let latSpan = 0, lonSpan = 0;
-      const edge = Math.tan(FOV_HALF);
-      for (let i = 0; i < 16; i++) {
-        const k = (i % 4) * 0.5 - 1;
-        const x = i < 4 ? k : i < 8 ? 1 : i < 12 ? -k : -1;
-        const y = i < 4 ? 1 : i < 8 ? -k : i < 12 ? -1 : k;
-        const ray = _ray.copy(forward).addScaledVector(up, y*edge).addScaledVector(right, x*edge*st.aspect).normalize();
-        const along = -camVec.dot(ray);
-        const t = along - Math.sqrt(Math.max(0, along*along - (dcam - R)*(dcam + R)));
-        const hit = ray.multiplyScalar(t).add(camVec).normalize();
-        const lat = Math.asin(Math.max(-1,Math.min(1,hit.y))) / DEG;
-        const lon = Math.atan2(-hit.z, hit.x) / DEG;
-        latSpan = Math.max(latSpan, Math.abs(lat - nadLat));
-        lonSpan = Math.max(lonSpan, Math.abs(((lon - nadLon + 540) % 360) - 180));
+    // 相机前向与屏幕平面正交。屏幕上的点从中心沿 v 走 k 倍时，
+    // 射线方向为 forward + k*v，求与球面的最近交点时无需归一化。
+    const ct = Math.cos(tilt), stt = Math.sin(tilt);
+    const forward = _forward.copy(n).multiplyScalar(-ct).addScaledVector(gdir, -stt);
+    const up = _up.copy(n).multiplyScalar(stt).addScaledVector(gdir, -ct);
+    const right = _right.crossVectors(n, gdir);
+    const edge = Math.tan(FOV_HALF);
+    const tangentSq = (dcam - R) * (dcam + R);
+    const center = -camVec.dot(forward);
+    const c = center * center - tangentSq;
+    // 上角的射线离天底最远。截到地平线时弧段变化快，提高边缘采样密度和余量。
+    const top = center - R * stt * edge;
+    const seesSky = top <= Math.sqrt(tangentSq * (1 + edge*edge * (1 + st.aspect*st.aspect)));
+    const steps = seesSky ? 64 : 8;
+    const margin = seesSky ? 1.10 : 1.06;
+    let minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
+    let minDot = 1;
+    for (let i = 0; i < 4 * steps; i++) {
+      const u = (i % steps) * 2 / steps - 1;
+      const x = i < steps ? u : i < 2*steps ? 1 : i < 3*steps ? -u : -1;
+      const y = i < steps ? 1 : i < 2*steps ? -u : i < 3*steps ? -1 : u;
+      const v = _ray.copy(up).multiplyScalar(y*edge).addScaledVector(right, x*edge*st.aspect);
+      const along = -camVec.dot(v);
+      const lenSq = v.lengthSq();
+      const depth = center + along;
+      const disc = depth * depth - tangentSq * (1 + lenSq);
+      let k = 1, t;
+      if (disc >= 0 && depth > 0) {
+        t = tangentSq / (depth + Math.sqrt(disc));
+      } else {
+        // 屏幕边缘已经是天空。沿同一方向求判别式 a*k² + 2*b*k + c = 0
+        // 的第一个正根，只保留实际能看到的地平线弧段。
+        const a = along * along - tangentSq * lenSq;
+        const b = center * along;
+        k = c / (Math.sqrt(Math.max(0, b*b - a*c)) - b);
+        t = (center + k * along) / (1 + k*k*lenSq);
       }
-      return { nadLat, nadLon, delta, dLat: latSpan * 1.06, dLon: lonSpan * 1.06 };
+      const hit = v.multiplyScalar(k).add(forward).multiplyScalar(t).add(camVec).normalize();
+      minDot = Math.min(minDot, nadir.dot(hit));
+      const lat = Math.asin(Math.max(-1, Math.min(1, hit.y))) / DEG;
+      const lon = Math.atan2(-hit.z, hit.x) / DEG;
+      const rel = ((lon - nadLon + 540) % 360) - 180;
+      minLat = Math.min(minLat, lat);
+      maxLat = Math.max(maxLat, lat);
+      minLon = Math.min(minLon, rel);
+      maxLon = Math.max(maxLon, rel);
     }
-    return { delta, nadLat, nadLon };
+    // 接近极点时，采样点的经度可能跳过一整段经线，改用包住可见区域的球冠。
+    const delta = Math.acos(minDot) * margin;
+    if (Math.abs(nadLat) + delta / DEG >= 89.9) return { lat: nadLat, lon: nadLon, delta };
+    return {
+      lat: (minLat + maxLat) / 2,
+      lon: ((nadLon + (minLon + maxLon) / 2 + 540) % 360) - 180,
+      dLat: (maxLat - minLat) * margin / 2,
+      dLon: (maxLon - minLon) * margin / 2
+    };
   }
 
   update(st) {

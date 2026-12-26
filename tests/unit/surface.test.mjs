@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { placeLabels, placeProbe } from '../../src/ui/labels.js';
-import { EarthDetail, surfaceWindow, windowCovers } from '../../src/render/EarthDetail.js';
+import * as THREE from 'three';
+import { EARTH_R, SHELL, EarthDetail, earthFrame, surfaceWindow, windowCovers } from '../../src/render/EarthDetail.js';
 import { createPatchJob, stepPatchJob } from '../../src/render/patchCore.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG, decodeElevBytes } from '../../src/data/elevation.js';
 import { setElevGrid, elevationAt, realElevation, localRelief } from '../../src/core/terrain.js';
@@ -30,6 +31,42 @@ test('极区、倾斜和近地窗口均覆盖自身，同一块纹理能跨日�
   assert.ok(windowCovers(west, east, false));
   assert.ok(!windowCovers(west, footprint(12, 170, 250000, 1.65), false));
   assert.ok(!windowCovers(west, footprint(12, 179.97, 5000, 1.65), false));
+});
+
+test('倾斜镜头从地表过渡到地平线，球面贴图覆盖可见交点并保留近景细节', () => {
+  const r = EARTH_R + SHELL;
+  const sphere = new THREE.Sphere(new THREE.Vector3(), r);
+  const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 1e8);
+  const ray = new THREE.Raycaster(), screen = new THREE.Vector2(), hit = new THREE.Vector3();
+  const frame = { n: new THREE.Vector3(), north: new THREE.Vector3(), east: new THREE.Vector3() };
+  for (const [lat,alt,aspect,tilt,heading] of [
+    [28.4,430000,1.6,0.59,0], [50,50000,0.46,1.2,0.4],
+    [-84,2600000,1.95,1.2,-1.1], [8,9450000,2.4,0.8,1.9]
+  ]) {
+    const lon = 179.99;
+    const w = footprint(lat, lon, alt, aspect, tilt, heading);
+    earthFrame(lon, lat, new THREE.Quaternion(), frame);
+    camera.aspect = aspect;
+    camera.up.copy(frame.north).multiplyScalar(Math.cos(heading)).addScaledVector(frame.east, -Math.sin(heading));
+    camera.position.copy(frame.n).multiplyScalar(r + alt).addScaledVector(camera.up, -alt * Math.tan(tilt));
+    camera.lookAt(frame.n.clone().multiplyScalar(r));
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    let hits = 0;
+    for (let y = -12; y <= 12; y++) for (let x = -12; x <= 12; x++) {
+      ray.setFromCamera(screen.set(x / 12, y / 12), camera);
+      if (!ray.ray.intersectSphere(sphere, hit)) continue;
+      const la = Math.asin(hit.y / r) * 180 / Math.PI;
+      const lo = Math.atan2(-hit.z, hit.x) * 180 / Math.PI;
+      assert.ok(w.south <= la && la <= w.north);
+      assert.ok(Math.abs((lo - w.cLon + 540) % 360 - 180) <= w.longitudeSpan);
+      hits++;
+    }
+    assert.ok(hits > 0);
+  }
+  const before = footprint(28.4, 86.58, 430000, 1.6, 0.45);
+  const after = footprint(28.4, 86.58, 430000, 1.6, 0.59);
+  assert.ok(after.pxPerDeg > before.pxPerDeg * 0.7);
 });
 
 test('日界线两侧共享相邻格点，局部起伏在换格网后重新插值', () => {
