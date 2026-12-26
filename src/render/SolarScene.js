@@ -303,7 +303,6 @@ export class SolarScene {
             uColor2: { value: new THREE.Color(body.id === 'saturn' ? 0xb6a793 : 0x7fb6c0) },
             uInner:  { value: inner },
             uOuter:  { value: outer },
-            uGap:    { value: body.id === 'saturn' ? 0.62 : 0.48 },
             uKind:   { value: body.id === 'saturn' ? 1 : 0 },
             uSunDir: mat.uniforms.uSunDir,
             uPlanetR: { value: body.radius }

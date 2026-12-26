@@ -61,25 +61,29 @@ void main(){
   vec3 col = uColor;
 
   #if BODY_TYPE == 4
-    // 太阳：米粒组织 + 明亮活动区 + 黑子（半影/本影）+ 临边昏暗（日冕由外层光晕壳负责）
-    float gran = fbm(p*28.0 + vec3(uTime*0.05, 0.0, 0.0), 5);
-    float gran2 = fbm(p*70.0 + vec3(0.0, uTime*0.04, 0.0), 3);
-    float actv = fbm(p*9.0 + vec3(4.0, 0.0, uSeed), 4);
-    float spotN = smoothstep(0.46, 0.68, fbm(p*4.2 + uSeed, 4));
-    float spot = spotN * smoothstep(0.54, 0.76, fbm(p*11.0 + uSeed*0.5, 3));
-    vec3 hot = vec3(1.0, 0.95, 0.82);
-    vec3 cool = vec3(1.0, 0.64, 0.20);
-    col = mix(hot, cool, clamp(0.34 + gran*0.32 + gran2*0.24, 0.0, 1.0));
-    col = mix(col, vec3(1.0, 0.42, 0.07), smoothstep(0.10, 0.62, actv) * 0.26);
-    // 黑子：暗核 + 较浅半影
-    float penumbra = smoothstep(0.42, 0.68, spotN);
-    col = mix(col, vec3(0.60, 0.26, 0.06), penumbra * 0.55);
-    col = mix(col, vec3(0.36, 0.12, 0.03), spot * 0.72);
-    // 临边昏暗：日面边缘更暗更红
-    float mu = max(dot(n, vdir), 0.0);
-    col *= 0.60 + 0.40 * pow(mu, 0.55);
-    col.r *= 0.92 + 0.08 * mu;
-    gl_FragColor = vec4(col * vec3(1.24,1.06,0.83), 1.0);
+    // 光球米粒、活动区与黑子群。空间尺度小于像素后减弱噪声以免缩放时闪烁。
+    float life = uTime*0.018;
+    float cells = fbm(108.*p+vec3(life,-life,2.7),3);
+    float grain = smoothstep(0.001,0.010,length(fwidth(p)));
+    float granule = 0.5 + mix(cells,snoise(51.*p+life)*0.22,grain);
+    float field = fbm(5.1*p+vec3(4.,0.,uSeed),5);
+    float convection = fbm(25.*p + 1.2*field,4);
+    float activity = smoothstep(0.04,0.51,field + convection*0.5);
+    float filaments = ridged(16.*p + field*2.5 + convection,4);
+    float temp = clamp(0.50 + granule*0.45 + convection*0.38 - field*0.39,0.,1.);
+    vec3 photosphere = mix(vec3(1.0,0.36,0.065),vec3(1.0,0.88,0.49),temp);
+    float latitude = 1. - smoothstep(0.38,0.76,abs(p.y));
+    float group = fbm(p*6.2 + 4.18,4) + 0.23*convection;
+    float patches = fbm(p*32. + field,4) + 0.15*cells;
+    float spot = smoothstep(0.46,0.65,group) * smoothstep(0.03,0.4,patches+group*0.29) * latitude;
+    float rim = max(dot(n,vdir),0.);
+    float facula = activity * (0.23+0.57*(1.-rim)) * smoothstep(0.51,0.93,filaments);
+    col = photosphere * (0.87+0.19*sqrt(rim)) + vec3(0.1,0.64,0.52)*facula;
+    col = mix(col,vec3(0.61,0.22,0.07),0.76*sqrt(spot));
+    col = mix(col,vec3(0.16,0.057,0.022),smoothstep(0.38,0.73,spot));
+    col.gb *= 0.57 + 0.43*sqrt(rim);
+    col += vec3(0.21,0.18,0.09)*exp(-rim*17.);
+    gl_FragColor = vec4(col, 1.0);
   #else
   #if BODY_TYPE == 6
     // 金星：浓厚硫酸云，Y 形超旋转条带 + 极区暗冠，柔和奶油黄
@@ -172,25 +176,31 @@ void main(){
       col *= 0.98 + 0.063*eddy + 0.044*folds + 0.035*fine + 0.53*lace;
     }
   #elif BODY_TYPE == 2
-    // 冰巨星
-    float turb = fbm(p*3.2 + vec3(uTime*0.002), 4);
-    if(uId > 6.5 && uId < 7.5){
-      // 天王星：均质淡青 + 微弱纬向带 + 极区亮冠
-      float b = sin(p.y*22.0 + turb*0.8)*0.5 + 0.5;
-      col = mix(vec3(0.62, 0.84, 0.88), vec3(0.72, 0.90, 0.93), b*0.7 + turb*0.15);
-      col = mix(col, vec3(0.79, 0.93, 0.95), smoothstep(0.55, 0.95, p.y)*0.50);
-      col *= 0.94 + 0.10*turb;
+    // 冰巨星：海王星的带状气流和甲烷冰云更清楚，天王星有较均匀的高空霾层。
+    float drift = 0.003*uTime;
+    float turb = fbm(vec3(p.x*6.+drift,p.y*18.,p.z*6.),4);
+    float detail = 1. - smoothstep(0.005,0.023,length(fwidth(p)));
+    float fine = fbm(vec3(p.x*14.,p.y*75.,p.z*14.) + 0.75*turb,3) * detail;
+    float lat = p.y + 0.013*turb + 0.004*fine;
+    float bands = 0.5 + 0.25*sin(lat*17.+turb*0.28) + 0.14*cos(lat*42.) + 0.11*sin(lat*88. + 2.*turb);
+    if(uId < 7.5) {
+      col = mix(vec3(0.51,0.76,0.81),vec3(0.68,0.87,0.87),0.55*bands+0.18*turb);
+      float polar = smoothstep(0.47,0.84,lat);
+      col = mix(col,vec3(0.78,0.90,0.88),polar*0.69);
+      col += 0.011*fine + vec3(0.046,0.048,0.038) * exp(-abs(lat-0.64)*89.);
+      col += 0.075*smoothstep(0.36,0.75,fine*0.69+turb*0.68);
     } else {
-      // 海王星：深蓝 + 大暗斑 + 白色甲烷卷云
-      float b = sin(p.y*18.0 + turb*1.2)*0.5 + 0.5;
-      col = mix(vec3(0.14, 0.28, 0.68), vec3(0.28, 0.46, 0.86), b*0.65 + turb*0.18);
       float lon = atan(p.z, p.x);
-      float dLon = abs(lon - 0.9), dLat = abs(p.y + 0.32);
-      float gds = (1.0 - smoothstep(0.08, 0.26, dLat + dLon*0.12)) * (1.0 - smoothstep(0.30, 0.60, dLon));
-      col = mix(col, vec3(0.06, 0.12, 0.36), gds*0.82);
-      float cir = smoothstep(0.62, 0.82, fbm(vec3(p.x*3.0, p.y*22.0, p.z*3.0) + turb, 4));
-      col = mix(col, vec3(0.86, 0.93, 1.0), cir*0.42);
-      col *= 0.92 + 0.12*turb;
+      vec2 storm = vec2(atan(sin(lon-0.9),cos(lon-0.9)),p.y+0.32);
+      float oval = length(storm/vec2(0.225,0.098));
+      float gds = 1. - smoothstep(0.53,1.46,oval+0.15*turb);
+      col = mix(vec3(0.158,0.32,0.58),vec3(0.35,0.58,0.87),0.91*bands+turb*0.23);
+      col = mix(col,vec3(0.06,0.15,0.33),gds*0.76);
+      float jets = fbm(vec3(p.x*4.8+drift,p.y*56.,p.z*4.8) + 0.48*turb,3);
+      float wake = exp(-abs(oval-1.17)*6.) * smoothstep(-0.04,0.07,storm.y);
+      float cirrus = smoothstep(0.36,0.77,0.96*jets+0.47*turb+0.20*fine+0.41*wake);
+      col += (0.031*turb+0.039*fine+0.013*jets)*vec3(0.92,1.,1.05);
+      col = mix(col,vec3(0.85,0.94,1.),cirrus*(0.24+0.32*detail)+0.27*wake);
     }
 ${SMALL_WORLDS}
   #else
@@ -275,21 +285,36 @@ ${SMALL_WORLDS}
 export const GLOW_FRAG = /* glsl */`
 #include <common>
 #include <logdepthbuf_pars_fragment>
-uniform vec3 uColor;
 uniform float uTime;
 uniform float uShell;
 varying vec3 vNormalW;
 varying vec3 vToEye;
+${NOISE_GLSL}
 void main(){
   #include <logdepthbuf_fragment>
   vec3 n = normalize(vNormalW);
   vec3 v = normalize(vToEye);
   float cs = dot(n,v);
-  float alt = max(0.,uShell * sqrt(max(0.,1.-cs*cs))-1.);
-  vec3 tangent = normalize(n - v*cs);
-  float rays = 0.9 + 0.07 * sin(tangent.x*147. + uTime*0.2) + 0.03*cos(tangent.y*300.);
-  float k = 0.68*exp(-alt*14.) + 0.32*exp(-alt*3.2) + 0.07*exp(-alt*1.6);
-  gl_FragColor = vec4(uColor * rays * k, 1.);
+  float alt = max(0.,uShell*sqrt(max(0.,1.-cs*cs))-1.);
+  // 光球外的稀薄日冕。磁场轮廓沿半径展开，近处保留细丝与随时间变化的拱环。
+  vec3 limb = normalize(n - v*cs);
+  vec3 flow = limb + alt*vec3(0.011,-0.018,0.03);
+  float broad = fbm(flow*4.7 + 3.8,3);
+  float feather = fbm(flow*34. + 2.1*broad + 0.026*uTime,3);
+  float ray = 0.79 + 0.32*broad + 0.24*feather;
+  vec3 light = vec3(0.68,0.29,0.094) * exp(-alt*8.6) * ray;
+  light += vec3(0.29,0.175,0.11) * exp(-alt*3.6) * (0.37 + broad*0.31);
+  if (alt < 0.28) {
+    float activity = smoothstep(-0.14,0.37,broad+0.47*feather);
+    vec3 arc = limb * (1. + alt);
+    float plasma = snoise(arc*11.5 + 0.058*uTime + 1.25*alt + 0.093*feather);
+    float hot = exp(-abs(plasma)*23.) + 0.42*exp(-abs(plasma+0.26)*24.);
+    float height = 0.023 + 0.074*activity;
+    float arch = activity * hot * exp(-alt/height) * (1. - smoothstep(0.11,0.24,alt));
+    light += vec3(1.0,0.25,0.035) * arch;
+    light += vec3(1.,0.35,0.042) * exp(-alt*94.) * (0.72+0.51*feather+0.42*activity);
+  }
+  gl_FragColor = vec4(light,1.);
 }
 `;
 
@@ -313,7 +338,6 @@ uniform vec3 uColor;
 uniform vec3 uColor2;
 uniform float uInner;
 uniform float uOuter;
-uniform float uGap;
 uniform float uKind;
 uniform vec3 uSunDir;
 uniform float uPlanetR;
@@ -344,10 +368,16 @@ void main(){
     a *= smoothstep(0.0, 0.015, t) * (1.0 - smoothstep(0.985, 1.0, t));
   } else {
     // 天王星等窄暗环
-    a = 0.10 + 0.32*bands;
-    a *= 1.0 - 0.85*(1.0 - smoothstep(0.0, 0.05, abs(t - uGap)));
-    a *= smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.92, 1.0, t));
-    col = mix(uColor, uColor2, bands*0.6);
+    float px = max(fwidth(t),0.004);
+    float rings = 0.;
+    for (int i=0;i<7;i++) {
+      float f = float(i);
+      float center = 0.095 + 0.133*f + 0.05*sin(f*2.27);
+      float width = (i == 6 ? 0.028 : 0.013);
+      rings += (1.-smoothstep(0.,width + px,abs(t-center))) * width/(width+0.45*px);
+    }
+    a = 0.024 + 0.88*rings;
+    col = mix(uColor, uColor2, bands*0.6) * 0.77;
   }
   // 行星本影：环点落在行星背光圆柱内时压暗（晨昏线附近半影过渡）
   float tSun = dot(-vRelative, uSunDir);
