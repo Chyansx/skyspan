@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { placeLabels, placeProbe } from '../../src/ui/labels.js';
 import { EarthDetail, surfaceWindow, windowCovers } from '../../src/render/EarthDetail.js';
 import { createPatchJob, stepPatchJob } from '../../src/render/patchCore.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG, decodeElevBytes } from '../../src/data/elevation.js';
@@ -43,6 +44,22 @@ test('日界线两侧共享相邻格点，局部起伏在换格网后重新插�
   grid.fill(12);
   setElevGrid(grid);
   assert.equal(localRelief(180,-90),0);
+});
+
+test('测点读数避开上下工具栏，地名不会穿过固定读数', () => {
+  const controls = [
+    {left:0,right:390,top:8,bottom:50},
+    {left:16,right:374,top:55,bottom:85},
+    {left:141,right:374,top:110,bottom:150},
+    {left:0,right:390,top:690,bottom:844}
+  ];
+  for (const [x,y] of [[365,96],[5,155],[202,320],[386,678]]) {
+    const box = placeProbe(x,y,226,28,390,844,controls);
+    assert.ok(box && box.left>=8 && box.right<=382);
+    assert.ok(controls.every(r=>r.bottom<=box.top || r.top>=box.bottom));
+    const point = {x:box.left+88, y:box.top+14, name:'上海', point:true};
+    assert.equal(placeLabels([point],390,844,[...controls,box]).length,0);
+  }
 });
 
 test('相同地表的整块与分帧高程计算一致，探针读数不叠加绘图起伏', () => {

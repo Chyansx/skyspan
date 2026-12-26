@@ -12,7 +12,7 @@ import { TYPE_LABEL, escapeText as esc, bodyLinks, observationLinks, selectExplo
 import { ViewLibrary } from './library.js';
 import { drawPortraits } from './bodyRail.js';
 import { OrbitMap } from './orbitMap.js';
-import { placeLabels } from './labels.js';
+import { placeLabels, placeProbe } from './labels.js';
 
 const el = id => document.getElementById(id);
 
@@ -899,15 +899,17 @@ export class UI {
     const node = el('surface-probe');
     const pin = el('probe-pin');
     if (!node) return;
-    if (!info) {
-      this._probeInfo = null;
+    if (info && node.textContent !== info.text) node.textContent = info.text;
+    const rect = info && placeProbe(info.x, info.y, node.offsetWidth, node.offsetHeight,
+      innerWidth, innerHeight, this.labelBounds);
+    if (!rect) {
+      this._probeInfo = this.probeBounds = null;
       node.classList.remove('show', 'pinned');
       node.removeAttribute('role'); node.removeAttribute('tabindex'); node.removeAttribute('aria-label');
       pin.classList.remove('show');
       return;
     }
     this._probeInfo = info;
-    if (node.textContent !== info.text) node.textContent = info.text;
     node.classList.toggle('pinned', !!info.pinned);
     if (info.pinned) {
       node.setAttribute('role', 'button');
@@ -916,19 +918,13 @@ export class UI {
     } else {
       node.removeAttribute('role'); node.removeAttribute('tabindex'); node.removeAttribute('aria-label');
     }
-    const w = node.offsetWidth || 220;
-    const h = node.offsetHeight || 26;
-    const x = Math.max(w / 2 + 10, Math.min(innerWidth - w / 2 - 10, info.x));
-    // 默认在光标上方；接近顶部时翻到下方
-    let y = info.y - 18;
-    if (y - h < 60) y = info.y + h + 26;
-    y = Math.max(h + 8, Math.min(innerHeight - 8, y));
-    node.style.left = `${x}px`;
-    node.style.top = `${y}px`;
+    this.probeBounds = info.pinned ? rect : null;
+    node.style.left = `${(rect.left + rect.right) / 2}px`;
+    node.style.top = `${rect.bottom}px`;
     node.classList.add('show');
     if (info.pinned) {
-      pin.style.left = `${info.px}px`;
-      pin.style.top = `${info.py}px`;
+      pin.style.left = `${info.x}px`;
+      pin.style.top = `${info.y}px`;
       pin.classList.add('show');
     } else pin.classList.remove('show');
   }
@@ -960,7 +956,9 @@ export class UI {
   updateLabels(items) {
     const layer = el('labels');
     const seen = new Set();
-    for (const it of placeLabels(items, innerWidth, innerHeight, this.labelBounds)) {
+    const controls = this.labelBounds || [];
+    const obstacles = this.probeBounds ? [...controls, this.probeBounds] : controls;
+    for (const it of placeLabels(items, innerWidth, innerHeight, obstacles)) {
       seen.add(it.id);
       let node = this.labelEls.get(it.id);
       if (!node) {

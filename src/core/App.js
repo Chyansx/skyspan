@@ -91,7 +91,6 @@ export class App {
     this.reduceMotion = REDUCE_MOTION;
     this._probeTimer = 0;
     this._probeDir = new THREE.Vector3();
-    this._probeV = new THREE.Vector3();
     this._probeC = new THREE.Vector3();
     this._probeHit = new THREE.Vector3();
     // 复用临时向量
@@ -1154,8 +1153,9 @@ export class App {
     this.probePin = { x: px, y: py };
     this.pointerHoverX = px; this.pointerHoverY = py;
     this.hoverOnCanvas = true;
+    // 下一帧同时投影读数和地名，轻点时也不必等到空闲刷新间隔结束。
     this._probeTimer = 1;
-    this.updateProbe(0.02);
+    this._nextIdleFrame = 0;
   }
 
   /** 近地地表光标探针：解析射线-球面求交 -> 精确海拔/经纬度读数（悬停或钉点） */
@@ -1170,7 +1170,12 @@ export class App {
       if (this.probePin) { px = this.probePin.x; py = this.probePin.y; }
       else if (this.hoverOnCanvas) { px = this.pointerHoverX; py = this.pointerHoverY; }
     }
-    if (px == null) { clear(); return; }
+    if (px == null || px < 0 || px >= innerWidth || py < 0 || py >= innerHeight) {
+      // 横竖屏切换后，旧光标可能已经在视口外，不能再用它向地球发射测量射线。
+      if (px != null) { this.probePin = null; this.hoverOnCanvas = false; }
+      clear();
+      return;
+    }
     const cam = this.solar.camera;
     const dir = this._probeDir.set(
       (px / innerWidth) * 2 - 1,
@@ -1200,7 +1205,7 @@ export class App {
     const text = `${elevationLabel(info.elevation, info.lake, info.land)} · ${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lonN).toFixed(2)}°${lonN >= 0 ? 'E' : 'W'}`;
     const pinned = !!this.probePin;
     this.probe = { lon: lonN, lat, ...info, pinned };
-    this.ui.setProbe({ text, x: px, y: py, pinned, px, py });
+    this.ui.setProbe({ text, x: px, y: py, pinned });
   }
 
   /** 轨道相机位姿（结果写入 _p1/_d1/_u1/_n1/_f1，不直接应用） */
