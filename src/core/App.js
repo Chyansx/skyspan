@@ -116,11 +116,11 @@ export class App {
         ? '地表 · ' + document.getElementById('h-geo').textContent.split(' · ')[0]
         : document.getElementById('ic-name').textContent,
       getViewQuery: () => this.stableView(),
-      onRestoreView: (params, shared) => {
+      onRestoreView: (params, message = '已返回收藏的视角') => {
         this.setPlaying(false);
         this.setReverse(false, true);
         this.applyDeepLink(params);
-        this.ui.toast(shared ? '已打开分享的视角' : '已返回收藏的视角');
+        this.ui.toast(message);
       },
       onTimeScrub: (v) => this.scrubTime(v),
       onPlay: (on) => this.setPlaying(on),

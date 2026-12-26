@@ -1,5 +1,6 @@
 import { ALL_BODIES, MOONS, BODY_BY_ID } from '../data/bodies.js';
 import { CITIES, FEATURE_LABELS } from '../data/coastlines.js';
+import { OBSERVATIONS } from '../data/observations.js';
 import { ICONS } from './icons.js';
 
 export const TYPE_LABEL = {
@@ -32,6 +33,14 @@ function places(items, data, kind) {
   }).join('');
 }
 
+export function observationLinks(focus) {
+  return OBSERVATIONS.filter(o => !focus || o.focus === focus).map(o => `
+    <button type="button" class="destination observation" data-place="${o.name}">
+      ${focus ? ICONS.eye : `<canvas width="96" height="72" data-portrait="${o.focus}" aria-hidden="true"></canvas>`}
+      <span>${o.name}<small>${o.time}</small></span>${ICONS.next}
+    </button>`).join('');
+}
+
 export function explorePanel() {
   const levels = [['solar','太阳系'],['outer','外行星'],['inner','内行星'],['earth','地球'],['surface','地表']];
   const main = ['star','planet','dwarf','minor','comet'].map(type => {
@@ -50,10 +59,15 @@ export function explorePanel() {
       <button type="button" data-tab="objects" aria-pressed="true">天体</button>
       <button type="button" data-tab="satellites" aria-pressed="false">卫星</button>
       <button type="button" data-tab="places" aria-pressed="false">地球地表</button>
+      <button type="button" data-tab="observations" aria-pressed="false">选景</button>
     </div>
     <div class="panel-body">
       <div data-page="objects">${main.join('')}</div>
       <div data-page="satellites" hidden>${satellites}</div>
+      <div data-page="observations" hidden>
+        <p class="hint">选中后，画面会停在所列时刻。天体外观由程序模拟。</p>
+        ${observationLinks()}
+      </div>
       <div data-page="places" hidden>
         <h3 class="section-title">山海与地貌</h3><div class="destinations">${places(TERRAIN, FEATURE_LABELS, 'place')}</div>
         <h3 class="section-title">城市</h3><div class="destinations">${places(CITIES_FIRST, CITIES, 'city')}</div>

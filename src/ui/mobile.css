@@ -152,6 +152,7 @@
   #tl-pop .primary { padding: 0 11px }
   #save-name { font-size: 16px }
   #toast { top: calc(var(--safe-t) + 108px); width: max-content; max-width: 90vw; text-wrap: balance; white-space: normal; text-align: center }
+  .surface #toast { top: calc(var(--safe-t) + 158px) }
   @keyframes slideUp { from { transform: translateY(14px); opacity: .4 } }
 }
 @media (max-width: 374px) {
@@ -205,7 +206,7 @@
   .portrait { height: 36px; width: 47px }
   .portrait canvas { width: 48px; height: 36px }
   #suggest { max-height: calc(100dvh - 62px); top: 42px }
-  #toast { top: calc(var(--safe-t) + 48px) }
+  #toast,.surface #toast { top: calc(var(--safe-t) + 48px) }
 }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important }

@@ -1,5 +1,6 @@
 // 视图控制：输入、浮层、时间轴、天体资料与场景标注。
 import { ALL_BODIES, MOONS } from '../data/bodies.js';
+import { OBSERVATIONS } from '../data/observations.js';
 import { CITIES, FEATURE_LABELS } from '../data/coastlines.js';
 import { dateFromJD } from '../core/astro.js';
 import { MIN_JD, MAX_JD, readSharedView } from '../core/viewState.js';
@@ -7,7 +8,7 @@ import { LAYERS, LAYER_GROUPS } from '../data/layers.js';
 
 import { ICONS } from './icons.js';
 import { shell } from './shell.js';
-import { TYPE_LABEL, escapeText as esc, bodyLinks, selectExploreTab } from './explore.js';
+import { TYPE_LABEL, escapeText as esc, bodyLinks, observationLinks, selectExploreTab } from './explore.js';
 import { ViewLibrary } from './library.js';
 import { drawPortraits } from './bodyRail.js';
 import { OrbitMap } from './orbitMap.js';
@@ -246,7 +247,7 @@ export class UI {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copyProbe(); }
     });
 
-    // 搜索数据源：天体 + 卫星 + 城市 + 地名
+    // 天体目录和搜索共用同一组目的地，天体与地名的精确匹配优先。
     this.items = [
       ...ALL_BODIES.map(b => ({ name: b.name, en: b.en || '', py: PY_BODY[b.id] || '', kind: 'body', kindLabel: TYPE_LABEL[b.type] || '天体', sub: '', data: b })),
       ...MOONS.map(b => ({ name: b.name, en: b.en || '', py: PY_BODY[b.id] || '', kind: 'body', kindLabel: '卫星', sub: '', data: b })),
@@ -254,7 +255,8 @@ export class UI {
         name: c.name, en: c.en || '', py: c.py || '', kind: 'city', kindLabel: '城市',
         sub: `${Math.abs(c.lat).toFixed(1)}°${c.lat >= 0 ? 'N' : 'S'} ${Math.abs(c.lon).toFixed(1)}°${c.lon >= 0 ? 'E' : 'W'}`, data: c
       })),
-      ...FEATURE_LABELS.map(f => ({ name: f.name, en: f.en || '', py: f.py || '', kind: 'place', kindLabel: FEATURE_KIND[f.type] || '地名', sub: '', data: f }))
+      ...FEATURE_LABELS.map(f => ({ name: f.name, en: f.en || '', py: f.py || '', kind: 'place', kindLabel: FEATURE_KIND[f.type] || '地名', sub: '', data: f })),
+      ...OBSERVATIONS.map(o => ({ name:o.name, en:o.en, kind:'observation', kindLabel:'选景', sub:o.time, data:o.params }))
     ];
     const q = el('q');
     el('search-toggle').onclick = () => {
@@ -355,10 +357,7 @@ export class UI {
     };
     el('lunar-phase').onclick = () => {
       this.closeTopPanel(false);
-      if (this.compact.matches) {
-        this.infoClosed = true;
-        this._syncRestore();
-      }
+      this.clearCompactInfo();
       this.h.onMoonView();
     };
     el('zoom-in').onclick = () => this.h.onZoom(1.45);
@@ -447,6 +446,8 @@ export class UI {
     const panel = el(id);
     this.activePanel = panel;
     this.trigger = el(trigger);
+    // 旧场景的提示不应盖在刚打开的面板上。
+    el('toast').classList.remove('show');
     this.trigger.setAttribute('aria-expanded', 'true');
     panel.setAttribute('aria-hidden', 'false');
     panel.classList.add('open');
@@ -495,6 +496,7 @@ export class UI {
     const box = el('suggest');
     const qEl = el('q');
     const hasText = !!qEl.value;
+    if (hasText) el('toast').classList.remove('show');
     el('q-clear').hidden = !hasText;
     el('search').classList.toggle('has-text', hasText);
     this.suggestIndex = -1;
@@ -550,8 +552,8 @@ export class UI {
           ? `<span class="sug-py">${esc(h.py.split(' ')[0])}</span>` : '';
         return `<div class="sug" id="sug-${i}" role="option" aria-selected="false" data-i="${i}">
             <span class="sug-kind k-${h.kind}">${esc(h.kindLabel)}</span>
-            <span class="sug-main"><span class="sug-name">${nameHtml}</span>${enHtml ? `<span class="sug-en">${enHtml}</span>` : ''}${pyHit}</span>
-            ${h.sub ? `<span class="sug-sub">${esc(h.sub)}</span>` : ''}
+            <span class="sug-main"><span class="sug-name">${nameHtml}</span>${enHtml ? `<span class="sug-en">${enHtml}</span>` : ''}${pyHit}${h.kind === 'observation' ? `<small class="sug-time">${esc(h.sub)}</small>` : ''}</span>
+            ${h.sub && h.kind !== 'observation' ? `<span class="sug-sub">${esc(h.sub)}</span>` : ''}
           </div>`;
       }).join('')
       : '<div class="sug-empty" role="status">没有找到。试试行星名、地名或英文名。</div>';
@@ -577,8 +579,10 @@ export class UI {
   pick(item) {
     el('q').blur();
     this.clearSelection();
-    if (item.kind === 'view') this.h.onRestoreView(item.data, true);
-    else this.h.onSearch(item);
+    if (item.kind === 'view' || item.kind === 'observation') {
+      this.clearCompactInfo();
+      this.h.onRestoreView(item.data, item.kind === 'view' ? '已打开分享的视角' : item.name);
+    } else this.h.onSearch(item);
   }
 
   // ---------- 时间 ----------
@@ -638,6 +642,12 @@ export class UI {
     this.updateSpeedLabel();
     const b = el('tl-rev');
     if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
+  clearCompactInfo() {
+    if (!this.compact.matches) return;
+    this.infoClosed = true;
+    this._syncRestore();
   }
 
   restoreInfo() {
@@ -804,7 +814,9 @@ export class UI {
     el('lunar-phase').hidden = true;
     el('detail-desc').textContent = body.desc;
     const related = body.parent ? [ALL_BODIES.find(b => b.id === body.parent)] : MOONS.filter(m => m.parent === body.id);
-    el('related').innerHTML = related.length ? `<h3 class="section-title">${body.parent ? '母星' : '可探索的卫星'}</h3><div class="destinations">${bodyLinks(related)}</div>` : '';
+    const family = related.length ? `<h3 class="section-title">${body.parent ? '母星' : '可探索的卫星'}</h3><div class="destinations">${bodyLinks(related)}</div>` : '';
+    const selections = observationLinks(body.id);
+    el('related').innerHTML = family + (selections ? `<h3 class="section-title">选景</h3>${selections}` : '');
     drawPortraits(el('related'));
     const rows = [];
     if (body.type === 'moon') {
