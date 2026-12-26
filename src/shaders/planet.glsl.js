@@ -1,4 +1,5 @@
 import { NOISE_GLSL } from './noise.glsl.js';
+import { BUMP, SMALL_WORLDS } from './worlds.glsl.js';
 
 // 所有实体使用与 Three 内置材质相同的对数深度。先变换到相机坐标，避免在 10¹² m
 // 量级的世界坐标中相减导致小天体表面抖动、近景穿透或行星环错位。
@@ -13,7 +14,11 @@ varying vec3 vEast;
 void main(){
   // 极点的水平投影长度为零，改从球体 UV 求经线切向。
   float phi = uv.x * PI * 2.0;
-  vEast = normalize(mat3(modelMatrix) * vec3(sin(phi),0.,cos(phi)));
+  #ifdef AXIAL_UV
+    vEast = normalize(mat3(modelMatrix) * vec3(0.,-sin(phi),cos(phi)));
+  #else
+    vEast = normalize(mat3(modelMatrix) * vec3(sin(phi),0.,cos(phi)));
+  #endif
   vUv = uv;
   vPosL = position;
   vNormalW = normalize(mat3(modelMatrix) * normal);
@@ -44,6 +49,7 @@ varying vec3 vNormalW;
 varying vec3 vPosL;
 varying vec3 vToEye;
 ${NOISE_GLSL}
+${BUMP}
 
 void main(){
   #include <logdepthbuf_fragment>
@@ -186,6 +192,7 @@ void main(){
       col = mix(col, vec3(0.86, 0.93, 1.0), cir*0.42);
       col *= 0.92 + 0.12*turb;
     }
+${SMALL_WORLDS}
   #else
     // 反照率、撞击坑两方向坡度、月海四个通道。法线随天体旋转，坑壁阴影随太阳方向变化。
     float large = fbm(p*3.3+uSeed,5);
@@ -215,6 +222,28 @@ void main(){
     } else {
       col = mix(uColor,uColor2,clamp(0.22 + large*0.38 + rough*0.2,0.,1.));
       col *= clamp(0.98 + large*0.46 + rough*0.28 + albedo,0.44,1.51);
+      if (uId == 14.) { // 冥卫一北极的深色沉积
+        col = mix(col, col*vec3(0.88,0.50,0.36),smoothstep(0.62,0.93,p.y+large*0.26));
+      } else if (uId == 15.) { // 土卫八前、后半球的反照率差异和赤道山脊
+        float frost = smoothstep(-0.47,0.43,p.z + 1.1*abs(p.y) + large*0.52 + rough*0.14);
+        col *= mix(vec3(0.28,0.20,0.17),vec3(1.29,1.36,1.41),frost);
+        float ridge = exp(-abs(p.y) * 78.);
+        litNormal = normalize(litNormal + 0.42*ridge*sign(p.y)*north);
+      } else if (uId == 16.) { // 土卫一的赫歇尔撞击坑
+        vec3 center = normalize(vec3(0.73,-0.05,-0.68));
+        float r = length(p - center) * 3.02 + rough*0.04;
+        vec3 radial = p-center*dot(p,center);
+        vec3 axis = east*dot(radial,vec3(p.z,0.,-p.x)) + north*radial.y;
+        axis /= max(0.0001,length(axis));
+        float wall = smoothstep(0.25,0.9,r)*(1.-smoothstep(0.9,1.,r));
+        float peak = smoothstep(0.,0.12,r)*(1.-smoothstep(0.12,0.28,r));
+        float rim = smoothstep(0.96,1.,r)*(1.-smoothstep(1.,1.22,r));
+        litNormal = normalize(litNormal + axis*(0.48*peak + 0.33*rim - 0.60*wall));
+        col *= 1.+0.32*rim+0.2*peak-0.12*wall;
+      } else if (uId == 17.) { // 木卫四：密集的亮色溅射痕
+        col *= 0.81;
+        col += max(0.,albedo - 0.02) * 1.39;
+      }
     }
   #endif
 
@@ -222,7 +251,7 @@ void main(){
   float mu = clamp(dot(n,vdir),0.,1.);
   float day = pow(max(ndl,0.),0.54);
   float light = 0.035 + 1.1 * day;
-  #if BODY_TYPE == 0 || BODY_TYPE == 7
+  #if BODY_TYPE == 0 || BODY_TYPE == 7 || (BODY_TYPE >= 8 && BODY_TYPE != 11)
     float terrain = pow(max(0.,dot(litNormal,l)),0.56);
     light = 0.023 + smoothstep(-0.015,0.06,ndl) * (0.24*day+0.9*terrain);
   #endif
@@ -391,20 +420,24 @@ void main(){
 }
 `;
 
-// 彗尾：沿局部 -Y 方向延伸的锥形，离核越远越淡 + 等离子尾闪烁
+// 彗尾：蓝灰色离子尾指向背日方向，宽而弯曲的尘埃尾从核附近逐渐散开。
 export const TAIL_FRAG = /* glsl */`
 #include <common>
 #include <logdepthbuf_pars_fragment>
-uniform vec3 uColor;
+uniform float uOpacity;
 uniform float uTime;
 varying vec3 vPosL;
 void main(){
   #include <logdepthbuf_fragment>
-  float t = clamp(-vPosL.y, 0.0, 1.0);
-  float flick = 0.85 + 0.15 * sin(uTime * 2.1 + vPosL.y * 46.0) * sin(uTime * 3.7 + vPosL.y * 17.0);
-  float width = (0.018 + 1.19*t) * flick;
-  float r = length(vPosL.xz);
-  float a = (1.0 - smoothstep(0.0, width, r)) * pow(1.0 - t, 1.6) * flick;
-  gl_FragColor = vec4(uColor * a * 1.4, a);
+  float t = clamp(-vPosL.y, 0., 1.);
+  float x = vPosL.x;
+  float w = 0.0016 + 0.035*sqrt(t) + 0.16*t;
+  float dustX = (x - 0.22*t*t) / w;
+  float dust = exp(-dustX*dustX*1.6) * pow(1.-t,2.6);
+  float ionX = (x - 0.005*t*sin(t*19.-uTime*0.5))/(0.0015 + 0.023*t);
+  float ion = exp(-abs(ionX)) * pow(1.-t,1.4);
+  float filaments = 0.87 + 0.07*sin(dustX*26.+t*7.) + 0.06*cos(dustX*43.-t*10.);
+  vec3 light = vec3(0.78,0.73,0.62)*dust*filaments + vec3(0.32,0.62,0.92)*ion;
+  gl_FragColor = vec4(light, 0.46*uOpacity);
 }
 `;

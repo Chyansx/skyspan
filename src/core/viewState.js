@@ -1,9 +1,10 @@
 // 相机取景、时间范围与分享参数。书签和深链复用同一份场景描述。
 import { DEG, J2000 } from '../data/constants.js';
-import { dateFromJD, julianDate, subsolarPoint } from './astro.js';
+import { dateFromJD, julianDate, subsolarPoint, rotationAngle } from './astro.js';
 import { hasElevGrid, realElevation } from './terrain.js';
 import { LAYERS } from '../data/layers.js';
 import { BODY_BY_ID } from '../data/bodies.js';
+import { figureExtent } from '../data/figures.js';
 
 export const MIN_JD = J2000 - 0.5; // UTC 2000-01-01 00:00
 export const MAX_JD = MIN_JD + 36525;
@@ -84,8 +85,15 @@ export function portraitPose(body, position, width, height, jd) {
   if (body.id === 'sun') { yaw = 0.55; pitch = 0.19; }
   if (body.id === 'saturn') pitch = sunPitch < -0.15 ? -0.44 : 0.46;
   if (body.id === 'uranus') pitch = 0.36;
-  const extent = body.ring ? 2.43 : 1;
-  const fill = Math.min(frame.width / extent, frame.height * (body.ring ? 0.65 : 1)) / height;
+  const extent = body.ring ? 2.43 : figureExtent(body);
+  if (extent > 1 && !body.ring && Number.isFinite(jd) && body.rotation) {
+    // 细长彗核从侧面更容易辨认。不修改天体的实际自转角。
+    const spin = rotationAngle(body, jd);
+    const other = sunYaw - 48 * DEG;
+    if (Math.abs(Math.sin(other-spin)) < Math.abs(Math.sin(yaw-spin))) yaw = other;
+  }
+  const vertical = body.ring ? 0.65 : 1 / Math.max(1, 0.73 * extent);
+  const fill = Math.min(frame.width / extent, frame.height * vertical) / height;
   const distance = body.radius * Math.hypot(1, 1 / (fill * Math.tan(24 * DEG)));
   return { yaw: wrapAngle(yaw), pitch, distance };
 }

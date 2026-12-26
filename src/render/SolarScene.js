@@ -17,6 +17,8 @@ import {
   BELT_VERT, BELT_FRAG
 } from '../shaders/planet.glsl.js';
 import { buildEarthTextures } from './earthTexture.js';
+import { FIGURES } from '../data/figures.js';
+import { bodyGeometry } from './figures.js';
 import { buildImpactTexture } from './impacts.js';
 import { buildCloudTexture, buildGalaxyTexture } from './weather.js';
 import { EARTH_FRAG, CLOUD_FRAG, ATMOSPHERE_FRAG } from '../shaders/earth.glsl.js';
@@ -24,6 +26,11 @@ import { EARTH_FRAG, CLOUD_FRAG, ATMOSPHERE_FRAG } from '../shaders/earth.glsl.j
 const UP = new THREE.Vector3(0, 1, 0);
 
 function typeOf(body) {
+  if (body.type === 'comet') return 8;
+  if (['europa','enceladus','ganymede','dione','miranda','ariel','triton'].includes(body.id)) return 9;
+  if (body.id === 'io') return 10;
+  if (body.id === 'titan') return 11;
+  if (body.id === 'pluto') return 12;
   if (body.id === 'sun') return 4;
   if (body.id === 'earth') return 3;
   if (body.id === 'venus') return 6;
@@ -35,7 +42,8 @@ function typeOf(body) {
 
 const BODY_UIDS = {
   sun: 0, mercury: 1, venus: 2, earth: 3, mars: 4,
-  jupiter: 5, saturn: 6, uranus: 7, neptune: 8, moon: 9
+  jupiter: 5, saturn: 6, uranus: 7, neptune: 8, moon: 9,
+  europa: 10, enceladus: 11, ganymede: 12, triton: 13, charon: 14, iapetus: 15, mimas: 16, callisto: 17
 };
 
 function atmoOf(body) {
@@ -44,7 +52,8 @@ function atmoOf(body) {
   if (body.id === 'mars') return new THREE.Color(0.85, 0.42, 0.25).multiplyScalar(0.16);
   if (['jupiter', 'saturn'].includes(body.id)) return new THREE.Color(body.color).multiplyScalar(0.22);
   if (['uranus', 'neptune'].includes(body.id)) return new THREE.Color(body.color).multiplyScalar(0.3);
-  if (body.type === 'moon') return new THREE.Color(0, 0, 0);
+  if (body.id === 'titan') return new THREE.Color(0.47, 0.43, 0.38);
+  if (body.id === 'pluto') return new THREE.Color(0.11, 0.18, 0.24);
   return new THREE.Color(0, 0, 0);
 }
 
@@ -73,7 +82,9 @@ export class SolarScene {
     this._tmp = new THREE.Vector3();
     this._tmpQ = new THREE.Quaternion();
     this._tmpV = new THREE.Vector3();
-    this._tailDir = new THREE.Vector3(0, -1, 0);
+    this._tailBasis = new THREE.Matrix4();
+    this._tailSide = new THREE.Vector3();
+    this._tailNormal = new THREE.Vector3();
   }
 
   async init(progress) {
@@ -204,9 +215,10 @@ export class SolarScene {
     if (type === 0) { c.convertLinearToSRGB(); c2.convertLinearToSRGB(); }
     const uniforms = {
       uSunDir: { value: new THREE.Vector3() },
-      uTime: { value: 0 }
+      uTime: { value: 0 },
+      uRadius: { value: body.radius }
     };
-    if (type === 0 || type === 7) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: false}});
+    if ([0,7,9,12].includes(type)) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: false}});
     if (isEarth) Object.assign(uniforms, {
       uMap: { value: this.earthTex }, uLights: { value: this.earthLights },
       uWeather: { value: this.weather }, uClouds: { value: true },
@@ -222,7 +234,7 @@ export class SolarScene {
     return new THREE.ShaderMaterial({
       name: isEarth ? 'Earth' : 'Planet' + type,
       vertexShader: PLANET_VERT, fragmentShader: isEarth ? EARTH_FRAG : PLANET_FRAG,
-      defines: { BODY_TYPE: type }, uniforms
+      defines: { BODY_TYPE: type, AXIAL_UV: !!FIGURES[body.id] }, uniforms
     });
   }
 
@@ -252,9 +264,8 @@ export class SolarScene {
       if (!iau) tilt.rotation.z = (body.tilt || 0) * DEG;
       root.add(tilt);
 
-      const seg = body.type === 'planet' || body.id === 'sun' ? 160 : 96;
       const mat = this.makeMaterial(body);
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, seg, Math.max(16, seg / 2)), mat);
+      const mesh = new THREE.Mesh(bodyGeometry(body), mat);
       mesh.scale.setScalar(body.radius);
       mesh.userData.body = body;
       tilt.add(mesh);
@@ -310,15 +321,19 @@ export class SolarScene {
 
       if (body.id === 'sun') rec.atmosphere = this.buildShell(rec, 3.2, GLOW_FRAG, true);
 
-      // 彗尾（沿远离太阳方向延伸的锥体）
+      // 以反太阳方向为长轴，用收窄的截面承载渐隐的尘埃和离子尾。
       if (body.type === 'comet') {
-        const geo = new THREE.ConeGeometry(1, 1, 24, 8, true);
-        geo.translate(0, -0.5, 0);   // 顶点在原点，尾沿 -Y
+        const geo = new THREE.PlaneGeometry(1, 1, 1, 48);
+        const pos = geo.attributes.position;
+        for (let i=0; i<pos.count; i++) {
+          const t = (0.5 - pos.getY(i)) ** 3;
+          pos.setXYZ(i, pos.getX(i)*(0.004 + Math.sqrt(t)), -t, 0);
+        }
         const tailMat = new THREE.ShaderMaterial({
           vertexShader: PLANET_VERT,
           fragmentShader: TAIL_FRAG,
           uniforms: {
-            uColor: { value: new THREE.Color(body.color) },
+            uOpacity: { value: 0 },
             uTime: { value: 0 }
           },
           transparent: true,
@@ -329,7 +344,7 @@ export class SolarScene {
         const tail = new THREE.Mesh(geo, tailMat);
         tail.visible = false;
         root.add(tail);
-        root.userData.tail = tail;
+        rec.tail = tail;
       }
 
       this.scene.add(root);
@@ -345,7 +360,7 @@ export class SolarScene {
     for (const moon of MOONS) {
       const mat = this.makeMaterial({ ...moon, type: 'moon' });
       const root = new THREE.Group();
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 48), mat);
+      const mesh = new THREE.Mesh(bodyGeometry(moon), mat);
       mesh.scale.setScalar(moon.radius);
       mesh.userData.body = moon;
       root.add(mesh);
@@ -356,22 +371,25 @@ export class SolarScene {
       const helper = Math.abs(pole.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
       const e1 = new THREE.Vector3().crossVectors(pole, helper).normalize();
       const e2 = new THREE.Vector3().crossVectors(pole, e1).normalize();
-      const poleQ = new THREE.Quaternion().setFromUnitVectors(UP, pole);
-      this.bodies.set(moon.id, { body: moon, root, mesh, mat, isMoon: true, basis: { pole, e1, e2 }, poleQ });
+      // 初始位置沿 e1，卫星的本初子午线指向母星。极轴与含倾角的轨道面垂直。
+      const inc = (moon.i || 0) * DEG;
+      const eOrbit = e2.clone().multiplyScalar(Math.cos(inc)).addScaledVector(pole, Math.sin(inc));
+      const north = new THREE.Vector3().crossVectors(e1, eOrbit);
+      const poleQ = new THREE.Quaternion().setFromRotationMatrix(
+        new THREE.Matrix4().makeBasis(e1.clone().negate(), north, eOrbit)
+      );
+      this.bodies.set(moon.id, { body: moon, root, mesh, mat, isMoon: true, basis: { e1, eOrbit }, poleQ });
 
       // 卫星轨道线（圆）
       const N = 128;
       const pts = new Float32Array((N + 1) * 3);
-      const inc = (moon.i || 0) * DEG;
-      const ci = Math.cos(inc), si = Math.sin(inc);
       const v = new THREE.Vector3();
       for (let k = 0; k <= N; k++) {
         const th = (k / N) * Math.PI * 2;
         const ct = Math.cos(th), st = Math.sin(th);
         v.set(0, 0, 0)
           .addScaledVector(e1, moon.a * ct)
-          .addScaledVector(e2, moon.a * st * ci)
-          .addScaledVector(pole, moon.a * st * si);
+          .addScaledVector(eOrbit, moon.a * st);
         pts[k * 3] = v.x; pts[k * 3 + 1] = v.y; pts[k * 3 + 2] = v.z;
       }
       const g = new THREE.BufferGeometry();
@@ -456,7 +474,7 @@ export class SolarScene {
     if (this._positionJD === jd && this._ephemeris === ephemeris.de440) return;
     this._positionJD = jd;
     this._ephemeris = ephemeris.de440;
-    const tmp = this._tmp, tmpQ = this._tmpQ, tmpV = this._tmpV;
+    const tmpQ = this._tmpQ, tmpV = this._tmpV;
     for (const [id, rec] of this.bodies) {
       const { root, body, mesh } = rec;
       if (rec.isMoon) {
@@ -477,17 +495,13 @@ export class SolarScene {
           } else {
             // 其余卫星：在母星真实赤道面内按周期运动，倾角相对母星赤道
             const th = ((jd - J2000) / body.period) * Math.PI * 2 + (body.phase || 0);
-            const inc = (body.i || 0) * DEG;
-            const ci = Math.cos(inc), si = Math.sin(inc);
             const ct = Math.cos(th), st = Math.sin(th);
-            const { pole, e1, e2 } = rec.basis;
+            const { e1, eOrbit } = rec.basis;
             tmpV.copy(parent.root.position)
               .addScaledVector(e1, body.a * ct)
-              .addScaledVector(e2, body.a * st * ci)
-              .addScaledVector(pole, body.a * st * si);
+              .addScaledVector(eOrbit, body.a * st);
             root.position.copy(tmpV);
-            // 潮汐锁定：自转轴对齐母星极轴并朝向母星
-            rec.mesh.quaternion.copy(rec.poleQ).multiply(tmpQ.setFromAxisAngle(UP, -th));
+            rec.mesh.quaternion.copy(rec.poleQ).multiply(tmpQ.setFromAxisAngle(UP, th));
           }
         }
       } else if (id === 'sun') {
@@ -516,19 +530,11 @@ export class SolarScene {
         } else {
           mesh.rotation.y = rotationAngle(body, jd);
         }
-        // 彗尾朝向背离太阳，长度随日心距变化
-        const tail = root.userData.tail;
-        if (tail) {
+        if (rec.tail) {
           const rAU = Math.max(0.2, v.r / AU);
-          const active = rAU < 6;
-          tail.visible = active;
-          if (active) {
-            const dir = tmp.set(v.x, v.y, v.z).normalize();
-            tail.quaternion.setFromUnitVectors(this._tailDir, dir);
-            const len = AU * 0.28 * Math.min(2.2, Math.pow(1.6 / rAU, 1.3));
-            tail.scale.set(len * 0.06, len, len * 0.06);
-            tail.material.uniforms.uColor.value.setHex(body.color).multiplyScalar(Math.min(1, 1.4 / rAU));
-          }
+          rec.activity = (1 - THREE.MathUtils.smoothstep(rAU, 1.4, 4.7)) * Math.min(1, 1.4/rAU);
+          const len = AU * 0.32 * Math.min(1.9, 1.6 / rAU);
+          rec.tail.scale.set(len * 0.34, len, 1);
         }
       }
     }
@@ -545,14 +551,28 @@ export class SolarScene {
     const pixels = innerHeight / (2 * Math.tan(this.camera.fov * DEG / 2));
     for (const rec of this.bodies.values()) {
       const { root, mat } = rec;
-      const tail = root.userData.tail;
-      if (tail?.visible) tail.material.uniforms.uTime.value = t;
       if (mat.uniforms.uTime) mat.uniforms.uTime.value = t;
       mat.uniforms.uSunDir.value.copy(root.position).normalize().negate();
       if (rec.ringMat) mat.uniforms.uPole.value.copy(UP).applyQuaternion(rec.tilt.quaternion);
 
       // 角半径小于一个像素时只画标记，避免对不可分辨的天体编译并执行昂贵的程序化材质。
       const dist = Math.max(1, eye.distanceTo(root.position));
+      if (rec.tail) {
+        const { tail, activity } = rec;
+        const sun = mat.uniforms.uSunDir.value;
+        const view = this._tmp.copy(eye).sub(root.position).normalize();
+        const side = this._tailSide.crossVectors(sun, view);
+        const aspect = side.length();
+        const opacity = activity * THREE.MathUtils.smoothstep(dist / rec.body.radius, 28, 1400)
+          * THREE.MathUtils.smoothstep(aspect, 0.02, 0.35);
+        tail.visible = opacity > 0.002;
+        if (tail.visible) {
+          const normal = this._tailNormal.crossVectors(side.normalize(), sun);
+          tail.quaternion.setFromRotationMatrix(this._tailBasis.makeBasis(side, sun, normal));
+          tail.material.uniforms.uTime.value = t;
+          tail.material.uniforms.uOpacity.value = opacity;
+        }
+      }
       const r = rec.body.radius * pixels / dist;
       const visible = r > 0.85 && (mat.uniforms.uFade?.value ?? 1) > 0.005;
       if (visible && root.visible && r > 12 && mat.uniforms.uImpact && !mat.uniforms.uRelief.value) {

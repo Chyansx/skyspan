@@ -6,6 +6,7 @@ import { UI } from '../ui/UI.js';
 import { paintPortraits } from '../ui/bodyRail.js';
 import { AU, OBLIQUITY } from '../data/constants.js';
 import { BODY_BY_ID } from '../data/bodies.js';
+import { figureExtent } from '../data/figures.js';
 import { LAYERS, LayerManager } from '../data/layers.js';
 import { CITIES, FEATURE_LABELS } from '../data/coastlines.js';
 import { julianDate, norm2pi } from './astro.js';
@@ -572,7 +573,7 @@ export class App {
   zoomLimits() {
     const rec = this.solar.bodies.get(this.focusId);
     // 太阳半径 6.96e8 m：下限不能低于日面（含日冕层），否则会进入太阳内部
-    const min = rec ? Math.max(rec.body.radius * (this.focusId === 'sun' ? 1.35 : 1.25), 1e4) : 1e6;
+    const min = rec ? Math.max(rec.body.radius * Math.max(this.focusId === 'sun' ? 1.35 : 1.25, figureExtent(rec.body) * 1.08), 1e4) : 1e6;
     return { min, max: 1.2e14 };
   }
 
