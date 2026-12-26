@@ -363,7 +363,7 @@ export function elevationWorldFast(lon, lat, type) {
 /**
  * 高倍视图细部地形（按当前米/像素合成，仅用于地表视图补丁）：
  * 山地叠加脊状分形（山脊/沟谷），平原叠加弱颗粒，海洋叠加深海丘陵纹理。
- * 基础海拔仍来自 ETOPO1 真实格网，细部仅在真实分辨率之下补充视觉纹理。
+ * 基础海拔来自 0.1° 全球高程格网，细部仅在真实分辨率之下补充视觉纹理。
  */
 export function landFineDetail(lon, lat, base, mpp) {
   if (base <= 0) return 0;

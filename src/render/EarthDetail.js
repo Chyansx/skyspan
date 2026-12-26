@@ -76,8 +76,7 @@ export class EarthDetail {
     // 固定画布尺寸（窗口绘制在左上子矩形），保证 WebGL 纹理尺寸恒定、内容可逐帧上传
     this.canvas = document.createElement('canvas');
     this.canvas.width = MAX_TEX; this.canvas.height = MAX_TEX;
-    this.earth = new EarthMap(this.canvas, layers, { offscreen: true });
-    this.earth.opacity = 1;
+    this.earth = new EarthMap(this.canvas, layers);
 
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;

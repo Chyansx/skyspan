@@ -93,7 +93,7 @@ export function stepPatchJob(j, budgetMs = 7) {
       const laRad = lat * Math.PI / 180;
       const rowMpp = cellDeg * 111320 * Math.max(0.02, Math.cos(laRad));
       const latMpp = cellDeg * 111320;
-      const exaggeration = 1.55 + 3.4 * Math.min(1, latMpp / 1600);
+      const exaggeration = 1.45 + 3.25 * Math.min(1, latMpp / 1600);
       const polar = Math.max(0, Math.min(1, (Math.abs(lat) - 66) / 12));
       const absLat = Math.abs(lat);
       // 雪线：低纬约 5500 m，随纬度升高按 110 m/° 下降（46° 约 3200 m、60° 约 1700 m）
@@ -116,11 +116,11 @@ export function stepPatchJob(j, budgetMs = 7) {
           cr = LAKE_R; cg = LAKE_G; cb = LAKE_B;
         } else if (tp === 3 || tp === 4) {
           const curv = (xl + xr + yu + yd - 4 * h) / (4 * rowMpp);
-          const sun = clamp01(0.5 - (gx + gy) * 1.8 + curv * 0.95);
+          const sun = clamp01(0.5 + (gx + gy) * 1.8 + curv * 0.95);
           const sr = 158 + 97 * sun, sg = 180 + 74 * sun, sb = 214 + 38 * sun;
           if (tp === 4) {
             // 浮冰架：偏蓝灰的平坦冰面，陡坎处透出淡蓝冰裂隙
-            shade = 1 + Math.max(-0.2, Math.min(0.22, -(gx + gy) * 0.34)) + Math.max(-0.08, Math.min(0.07, curv * 0.3));
+            shade = 1 + Math.max(-0.2, Math.min(0.22, (gx + gy) * 0.34)) + Math.max(-0.08, Math.min(0.07, curv * 0.3));
             shade = Math.max(0.74, Math.min(1.2, shade));
             const crev = smooth(0.25, 1.1, slope) * 0.45;
             cr = 212 + (150 - 212) * crev; cg = 232 + (196 - 232) * crev; cb = 244 + (229 - 244) * crev;
@@ -139,14 +139,15 @@ export function stepPatchJob(j, budgetMs = 7) {
             const crev = smooth(0.55, 1.5, slope) * 0.35;
             const ir = sr + (150 - sr) * crev, ig = sg + (196 - sg) * crev, ib = sb + (229 - sb) * crev;
             cr = lr + (ir - lr) * cover; cg = lg + (ig - lg) * cover; cb = lb + (ib - lb) * cover;
-            shade = 1 + Math.max(-0.34, Math.min(0.36, -(gx + gy) * 0.85)) + Math.max(-0.1, Math.min(0.09, curv * 0.6));
+            shade = 1 + Math.max(-0.34, Math.min(0.36, (gx + gy) * 0.85)) + Math.max(-0.1, Math.min(0.09, curv * 0.6));
             shade = Math.max(0.62, Math.min(1.3, shade));
           }
         } else if (tp === 1) {
           const lc = landLut[h <= 0 ? 0 : h >= 6400 ? 6400 : h | 0];
           cr = (lc >> 16) & 255; cg = (lc >> 8) & 255; cb = lc & 255;
           // 西北向照明 + 沟谷环境遮蔽（凹处压暗、山脊提亮）
-          const illum = -(gx * 0.8 + gy * 0.6) * exaggeration;
+          // 图像 y 轴向南。东、南两侧抬高时，受光坡面朝向西北。
+          const illum = (gx * 0.8 + gy * 0.6) * exaggeration;
           const curv = (xl + xr + yu + yd - 4 * h) / (4 * rowMpp);
           shade = 1 + Math.max(-0.44, Math.min(0.48, illum)) + Math.max(-0.15, Math.min(0.13, curv * 0.85));
           shade = Math.max(0.5, Math.min(1.42, shade));
@@ -166,7 +167,7 @@ export function stepPatchJob(j, budgetMs = 7) {
             const snow = smooth(snowH - 180, snowH + 720, h) * (1 - 0.72 * smooth(0.95, 2.2, slope));
             if (snow > 0.01) {
               // 积雪自身的光照响应：受光暖白、背阴冷蓝（雪面高反照率，明暗对比强于裸地）
-              const sun = clamp01(0.5 - (gx + gy) * 1.9 + curv * 0.95);
+              const sun = clamp01(0.5 + (gx + gy) * 1.9 + curv * 0.95);
               const sr = 158 + 97 * sun, sg = 180 + 74 * sun, sb = 214 + 38 * sun;
               const sw = snow * 0.94;
               cr += (sr - cr) * sw; cg += (sg - cg) * sw; cb += (sb - cb) * sw;
@@ -180,7 +181,7 @@ export function stepPatchJob(j, budgetMs = 7) {
           const sc = seaLut[h >= 0 ? 0 : h <= -12000 ? 12000 : (-h) | 0];
           cr = (sc >> 16) & 255; cg = (sc >> 8) & 255; cb = sc & 255;
           // 海底地形阴影：极弱的方向光照，保留水深设色为主
-          shade = Math.max(0.76, Math.min(1.24, 1 - (gx * 0.72 + gy * 0.55) * exaggeration * 0.55));
+          shade = Math.max(0.76, Math.min(1.24, 1 + (gx * 0.72 + gy * 0.55) * exaggeration * 0.55));
         }
         d[i] = cr * shade;
         d[i + 1] = cg * shade;
