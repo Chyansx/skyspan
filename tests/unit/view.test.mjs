@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LayerManager } from '../../src/data/layers.js';
 import { BODY_BY_ID } from '../../src/data/bodies.js';
-import { julianDate } from '../../src/core/astro.js';
+import { readFileSync } from 'node:fs';
+import { Vector3 } from 'three';
+import { julianDate, subsolarPoint } from '../../src/core/astro.js';
+import { helioPositionOf } from '../../src/core/ephemeris.js';
+import { realElevation, setElevGrid } from '../../src/core/terrain.js';
+import { decodeElevBytes } from '../../src/data/elevation.js';
 import { encodeView, readLayers, readTime, portraitPose, MIN_JD, MAX_JD } from '../../src/core/viewState.js';
 
 test('还原跨日期变更线的高倍率地表，保留毫秒、图层开关与微小倾角', () => {
@@ -51,4 +56,33 @@ test('横屏和竖屏都能完整容纳地球与土星环，并保留轨道相�
       assert.equal(+params.get('pitch'), pose.pitch);
     }
   }
+});
+
+test('分季节取景时地球中央有日照和海陆交界，时间变化不改变投影大小', () => {
+  const bytes = readFileSync(new URL('../../public/data/elevation.bin', import.meta.url));
+  setElevGrid(decodeElevBytes(bytes));
+  const distance = new Set();
+  for (const day of ['03-20', '06-21', '09-22', '12-21']) {
+    for (let hour = 0; hour < 24; hour += 2) {
+      const jd = julianDate(new Date('2026-' + day + 'T00:00Z')) + hour/24;
+      const pos = helioPositionOf('earth', jd);
+      const pose = portraitPose(BODY_BY_ID.earth, pos, 1440, 900, jd);
+      distance.add(pose.distance);
+      const eye = new Vector3().setFromSphericalCoords(1, Math.PI/2 - pose.pitch, pose.yaw);
+      const sun = new Vector3().copy(pos).normalize().negate();
+      const phase = eye.angleTo(sun) * 180 / Math.PI;
+      assert.ok(phase > 30 && phase < 73, `相位角 ${phase}`);
+      const { lon, lat } = subsolarPoint(eye, jd);
+      let land = 0, sea = 0;
+      for (let dx=-42; dx<=42; dx+=7) {
+        for (let dy=-42; dy<=42; dy+=7) {
+          if (Math.hypot(dx,dy) > 42) continue;
+          if (realElevation(lon+dx,lat+dy) > 0) land++;
+          else sea++;
+        }
+      }
+      assert.ok(land > 8 && sea > 8, `${day} ${hour}h 陆地 ${land} / 海洋 ${sea}`);
+    }
+  }
+  assert.equal(distance.size, 1);
 });

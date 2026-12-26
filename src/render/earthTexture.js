@@ -14,6 +14,7 @@ import { elevationDetail, elevGrid } from '../core/terrain.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG } from '../data/elevation.js';
 import { mulberry32 } from '../core/astro.js';
 import { rasterTypes } from './raster.js';
+import { noiseField } from './weather.js';
 
 const TEX_W = 4096, TEX_H = 2048;
 const LIGHT_W = TEX_W, LIGHT_H = TEX_H;
@@ -108,21 +109,26 @@ function axisTable(count, toFrac, n) {
 }
 
 // 合成气候带，仅作为颜色近似，不参与陆海、海拔或地名的计算。
+const climate = noiseField(1502);
 function dryRegions(lon, lat, belt) {
-  let strength = 0;
-  if (lon > -21 && lon < 77 && lat > 3 && lat < 48) {
-    strength = Math.min(1, (lat - 3) / 12, (48 - lat) / 12, (77 - lon) / 9);
-  } else if (lon > 111 && lon < 156 && lat < -10 && lat > -41) {
-    strength = Math.min(1, (lon - 111) / 11, (156 - lon) / 14, (-10 - lat) / 11);
-  } else if (lon > 8 && lon < 32 && lat < -13) {
-    strength = Math.min(0.8, (32 - lon) / 15, (-lat - 13) / 6);
-  } else if (lon > -122 && lon < -101 && lat > 20) {
-    strength = Math.max(0, 0.73 - Math.abs(lon + 111) / 14);
-  } else if (lon > -78 && lon < -65 && lat < -12) {
-    strength = Math.max(0, 0.92 - Math.abs(lon + 70) / 5);
-  }
-  const steppe = Math.max(0, 1 - ((lon - 87) / 39) ** 2 - ((lat - 42) / 12) ** 2);
-  return Math.min(1, 0.09 + belt * (0.18 + strength * 0.96) + 0.72 * steppe);
+  const u = (lon + 180) / 360, v = lat / 360;
+  const moisture = climate(u*32, v*36, 32) + 0.42*climate(u*128, v*150, 128);
+  const x = lon + 2.4*moisture, y = lat + 1.55*moisture;
+  // 用有渐变边缘的旱区接合副热带，再加入中亚及北美内陆的温带草原。
+  const oval = (cx, cy, rx, ry) => Math.max(0, Math.min(1,
+    (1 - ((x - cx)/rx)**2 - ((y - cy)/ry)**2) * 1.68));
+  let arid = 0;
+  if (x > -28 && x < 90) {
+    arid = y > 0
+      ? Math.max(oval(12, 23, 40, 16), oval(48, 24, 29, 19), 0.9*oval(66, 32, 20, 13))
+      : oval(17,-24,16,14) * 0.89;
+  } else if (x > 90) arid = oval(133, -25, 24, 15);
+  else if (y > 0) arid = 0.84*oval(-111, 32, 15, 16);
+  else arid = oval(-71,-23,5,22);
+  const steppe = Math.max(oval(89, 41, 41, 13), oval(57, 45, 28, 13)*0.55,
+    oval(-107, 42, 15, 15)*0.51, oval(-68, -46, 9, 16)*0.68);
+  const dryness = 0.105 + belt*0.12 + arid*(0.42 + belt*0.54) + steppe*0.78;
+  return Math.max(0, Math.min(1, dryness + 0.13*moisture));
 }
 
 export function buildEarthTextures(maxAnisotropy = 4) {
@@ -214,18 +220,18 @@ export function buildEarthTextures(maxAnisotropy = 4) {
         const high = Math.min(1, Math.max(0, (h - 650) / 3300));
         const snow = Math.max(polar, Math.min(1, Math.max(0, (h + absLat * 45 - 5160) / 1150)));
         const grain = (random() - 0.5) * 15;
-        r = 57 + dryness * 154 + high * 49 + grain;
-        gr = 91 + dryness * 81 + high * 23 + grain;
-        b = 59 + dryness * 55 + high * 31 + grain;
+        r = 50 + dryness * 166 + high * 48 + grain;
+        gr = 77 + dryness * 95 + high * 32 + grain;
+        b = 48 + dryness * 67 + high * 37 + grain;
         r += (232 - r) * snow; gr += (241 - gr) * snow; b += (249 - b) * snow;
         const slope = rCur[xm] - rCur[xp] + rPrev[x] - rNext[x];
         shade = Math.min(1.34, Math.max(0.58, 1 + slope * 0.00063));
       } else {
         const depth = Math.min(1, Math.max(0, -h / 5500));
         const reef = Math.max(0, 1 + h / 240);
-        r = 13 - 6 * depth + reef * 5;
-        gr = 77 - 38 * depth + reef * 36;
-        b = 132 - 47 * depth + reef * 12;
+        r = 13 - 5 * depth + reef * 6;
+        gr = 65 - 36 * depth + reef * 46;
+        b = 106 - 44 * depth + reef * 18;
       }
       d[i] = r * shade > 255 ? 255 : r * shade;
       d[i + 1] = gr * shade > 255 ? 255 : gr * shade;

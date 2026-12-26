@@ -5,7 +5,7 @@ import { mulberry32 } from '../core/astro.js';
 const clamp = v => Math.min(1, Math.max(0, v));
 const smooth = t => t * t * (3 - 2 * t);
 
-function noiseField(seed) {
+export function noiseField(seed) {
   const random = mulberry32(seed);
   const values = Float32Array.from({ length: 256 * 256 }, () => random() * 2 - 1);
   return (x, y, period) => {
@@ -51,17 +51,18 @@ export function buildCloudTexture() {
       }
       const wind = noise(u*16, v*25, 16);
       const curl = noise(u*32, v*55, 32);
-      const a = u + 0.012 * curl + 0.003 * noise(fx*128,fy*160,128);
-      const b = v + 0.015 * wind + 0.004 * noise(fx*64+3,fy*90,64);
+      const a = u + 0.009 * curl + 0.002 * noise(fx*128,fy*160,128);
+      const b = v + 0.012 * wind + 0.0028 * noise(fx*64+3,fy*90,64);
       const humidity = noise(a*8, b*23, 8) * 0.30 + 0.18 * wind;
       let sum = 0, k = 32, amp = 0.45;
       for (let octave = 0; octave < 7; octave++) {
         sum += amp * noise(a*k, b*k*1.55 + 7.1*octave, k);
         k *= 2;
-        amp *= 0.78;
+        amp *= 0.795;
       }
       const front = Math.max(0, 1 - Math.abs(curl + wind * 0.5 + sum * 0.2) * 4);
-      const density = smooth(clamp((sum + humidity + front * 0.22 + 0.20) * 0.97));
+      const cells = noise(fx*512,fy*580,512);
+      const density = smooth(clamp((sum + humidity + front * 0.21 + 0.19 + cells*0.13) * 0.98));
       field[y*w+x] = Math.round(255 * (density * (1 - polar) + polar * 0.24));
     }
   }

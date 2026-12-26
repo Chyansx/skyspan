@@ -1,6 +1,7 @@
 // 相机取景、时间范围与分享参数。书签和深链复用同一份场景描述。
 import { DEG, J2000 } from '../data/constants.js';
-import { dateFromJD, julianDate } from './astro.js';
+import { dateFromJD, julianDate, subsolarPoint } from './astro.js';
+import { hasElevGrid, realElevation } from './terrain.js';
 import { LAYERS } from '../data/layers.js';
 
 export const MIN_JD = J2000 - 0.5; // UTC 2000-01-01 00:00
@@ -34,15 +35,44 @@ export function portraitLayout(w, h) {
   };
 }
 
+// 只在初次取景或主动归位时比较晨昏两侧。以高程格网粗估向阳面陆地比例，
+// 给画面中央较大的权重；转动时间轴时相机保持原方向，避免突然跳到另一侧。
+function earthOffset({ x, y, z }, jd, pitch) {
+  const sun = subsolarPoint({ x: -x, y: -y, z: -z }, jd);
+  const noon = sun.lat * DEG;
+  let best = -Infinity, offset = 48;
+  for (const angle of [48, -48, 40, -40, 57, -57]) {
+    let total = 0, land = 0;
+    for (let lat = -60; lat <= 78; lat += 6) {
+      const s = Math.sin(lat * DEG), c = Math.cos(lat * DEG);
+      for (let dl = -72; dl <= 72; dl += 6) {
+        const mu = s * Math.sin(pitch) + c * Math.cos(pitch) * Math.cos(dl * DEG);
+        const light = s * Math.sin(noon) + c * Math.cos(noon) * Math.cos((angle + dl) * DEG);
+        if (mu < 0.3 || light <= 0) continue;
+        const weight = c * (mu - 0.3) ** 2 * Math.sqrt(light);
+        total += weight;
+        if (realElevation(wrapLongitude(sun.lon + angle + dl), lat) > 0) land += weight;
+      }
+    }
+    const score = -Math.abs(land / total - 0.42) - Math.abs(Math.abs(angle) - 48) * 0.003;
+    if (score > best) { best = score; offset = angle; }
+  }
+  return offset * DEG;
+}
+
 // 目标由真实星历决定。改变拍摄角度使日夜交界和行星环可见，不旋转光源。
 // 球的投影半径为 R / sqrt(d² - R²)，竖屏另按环外径和屏宽约束取景。
-export function portraitPose(body, position, width, height) {
+export function portraitPose(body, position, width, height, jd) {
   const { x, y, z } = position;
   const sunYaw = Math.atan2(-x, -z);
   const sunPitch = Math.atan2(-y, Math.hypot(x, z));
   let yaw = sunYaw + 48 * DEG;
   let pitch = 0.18 + sunPitch * 0.3;
   const frame = portraitLayout(width, height);
+  if (body.id === 'earth' && Number.isFinite(jd) && hasElevGrid()) {
+    pitch = 0.268 + sunPitch * 0.38;
+    yaw = sunYaw + earthOffset(position, jd, pitch);
+  }
   if (body.id === 'sun') { yaw = 0.55; pitch = 0.19; }
   if (body.id === 'saturn') pitch = sunPitch < -0.15 ? -0.44 : 0.46;
   if (body.id === 'uranus') pitch = 0.36;

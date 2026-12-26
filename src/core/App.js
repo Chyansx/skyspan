@@ -162,7 +162,7 @@ export class App {
     this.selectBody(rec);
     const pose = level && !focus && id === 'sun'
       ? { distance: level.distance, yaw: 0.55, pitch: 0.45 }
-      : portraitPose(rec.body, rec.root.position, innerWidth, innerHeight);
+      : portraitPose(rec.body, rec.root.position, innerWidth, innerHeight, this.jd);
     this.cam.target.copy(rec.root.position);
     const { min, max } = this.zoomLimits();
     const d = num('dist', pose.distance);
@@ -857,7 +857,7 @@ export class App {
     const layer = this.bodyLayer(rec);
     if (layer) this.layers.set(layer, true);
     this.selectBody(rec);
-    const pose = portraitPose(rec.body, rec.root.position, innerWidth, innerHeight);
+    const pose = portraitPose(rec.body, rec.root.position, innerWidth, innerHeight, this.jd);
     this._portrait = true;
     this.flyToCam(rec.root.position, pose, 1.45, id);
   }
@@ -895,7 +895,7 @@ export class App {
     const rec = this.solar.bodies.get('earth');
     this.selectBody(rec);
     this._pendingCity = destination;
-    const pose = portraitPose(rec.body, rec.root.position, innerWidth, innerHeight);
+    const pose = portraitPose(rec.body, rec.root.position, innerWidth, innerHeight, this.jd);
     if (destination.lon != null && destination.lat != null) {
       const dir = dirEarth(destination.lon, destination.lat).applyQuaternion(earthQuat(this.jd));
       pose.yaw = Math.atan2(dir.x, dir.z);
