@@ -20,7 +20,7 @@ function header() {
       <div id="search" role="search">
         <span class="s-icon">${ICONS.search}</span>
         <input id="q" placeholder="搜索天体或地点" autocomplete="off" spellcheck="false" enterkeyhint="search"
-          role="combobox" aria-label="搜索天体、城市或地名" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest">
+          role="combobox" aria-label="搜索天体、城市、地名或粘贴分享视角" maxlength="4096" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest">
         <button id="q-clear" type="button" title="清空搜索" aria-label="清空搜索" hidden>${ICONS.close}</button>
         <kbd aria-hidden="true">/</kbd>
       </div>
@@ -29,7 +29,7 @@ function header() {
     <div id="top-right">
       ${button('layer-btn', 'layers', '图层与筛选 (L)', '图层', 'layer-panel')}
       ${button('library-btn', 'bookmark', '我的收藏 (B)', '收藏', 'library')}
-      ${button('share-btn', 'share', '复制当前视角链接 (U)', '分享')}
+      ${button('share-btn', 'share', '复制当前视角 (U)', '分享')}
       ${button('help', 'help', '帮助与离线安装 (?)', '', 'help-panel')}
     </div>
   </header>

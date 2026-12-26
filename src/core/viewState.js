@@ -3,6 +3,7 @@ import { DEG, J2000 } from '../data/constants.js';
 import { dateFromJD, julianDate, subsolarPoint } from './astro.js';
 import { hasElevGrid, realElevation } from './terrain.js';
 import { LAYERS } from '../data/layers.js';
+import { BODY_BY_ID } from '../data/bodies.js';
 
 export const MIN_JD = J2000 - 0.5; // UTC 2000-01-01 00:00
 export const MAX_JD = MIN_JD + 36525;
@@ -82,7 +83,7 @@ export function portraitPose(body, position, width, height, jd) {
   return { yaw: wrapAngle(yaw), pitch, distance };
 }
 
-export function encodeView({ jd, layers, earthBlend, surf, cam, focusId }) {
+export function encodeView({ jd, layers, earthBlend, surf, cam, focusId, _portrait }) {
   const p = new URLSearchParams();
   p.set('t', dateFromJD(jd).toISOString().replace(/\.000Z$/, 'Z'));
   if (earthBlend > 0.5) {
@@ -94,6 +95,7 @@ export function encodeView({ jd, layers, earthBlend, surf, cam, focusId }) {
     if (surf.heading) p.set('heading', String(wrapAngle(surf.heading)));
   } else {
     p.set('focus', focusId);
+    if (_portrait) p.set('fit', '1');  // 新设备按屏幕尺寸重新取景，旧链接仍按 dist 还原
     const shortDist = cam.distance.toExponential(5);
     p.set('dist', +shortDist === cam.distance ? shortDist : String(cam.distance));
     p.set('yaw', String(cam.yaw));
@@ -106,6 +108,19 @@ export function encodeView({ jd, layers, earthBlend, surf, cam, focusId }) {
     if (ids.length) p.set(on ? 'on' : 'off', ids.join(','));
   }
   return p;
+}
+
+// 分享码与链接都只读取场景参数。粘贴时不访问来源地址，也不执行任何跳转。
+export function readSharedView(text) {
+  if (!text || text.length > 4096 || !/^(?:skyspan\?|https?:\/\/|\?)/i.test(text)) return null;
+  const index = text.indexOf('?');
+  if (index < 0) return null;
+  const params = new URLSearchParams(text.slice(index + 1).split('#')[0]);
+  const focus = params.get('focus');
+  const view = params.get('view');
+  if (focus && !Object.hasOwn(BODY_BY_ID, focus)) return null;
+  if (!focus && !['surface', 'earth', 'inner', 'outer', 'solar'].includes(view)) return null;
+  return params;
 }
 
 // 仅接受已登记的图层；旧链接的 elevation=1 仍然优先。

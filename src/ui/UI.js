@@ -2,7 +2,7 @@
 import { ALL_BODIES, MOONS } from '../data/bodies.js';
 import { CITIES, FEATURE_LABELS } from '../data/coastlines.js';
 import { dateFromJD } from '../core/astro.js';
-import { MIN_JD, MAX_JD } from '../core/viewState.js';
+import { MIN_JD, MAX_JD, readSharedView } from '../core/viewState.js';
 import { LAYERS, LAYER_GROUPS } from '../data/layers.js';
 
 import { ICONS } from './icons.js';
@@ -72,7 +72,7 @@ const HELP_ROWS = [
   ['+ / −', '缩放'],
   ['T', '回到当前时刻'],
   ['J', '打开时间跳转（日期输入 / 倒放 / ±1 天）'],
-  ['U', '复制当前视角分享链接'],
+  ['U', '复制视角，可粘贴至搜索框打开'],
   ['B', '收藏当前视角 / 查看收藏'],
   ['P', '将当前画面保存为 PNG'],
   ['H', '隐藏或显示界面'],
@@ -480,7 +480,11 @@ export class UI {
       return;
     }
     const lower = raw.toLowerCase(), nq = norm(raw);
-    this.suggestHits = this.items
+    const shared = readSharedView(raw);
+    this.suggestHits = shared ? [{
+      name: '打开分享的视角', kind: 'view', kindLabel: '视角', data: shared,
+      sub: shared.get('view') === 'surface' ? '地球地表' : this.h.bodies.get(shared.get('focus'))?.body.name
+    }] : this.items
       .map(i => {
         const nm = i.name.toLowerCase(), ne = (i.en || '').toLowerCase(), npy = norm(i.py || '');
         let score = -1;
@@ -546,7 +550,8 @@ export class UI {
   pick(item) {
     el('q').blur();
     this.clearSelection();
-    this.h.onSearch(item);
+    if (item.kind === 'view') this.h.onRestoreView(item.data, true);
+    else this.h.onSearch(item);
   }
 
   // ---------- 时间 ----------

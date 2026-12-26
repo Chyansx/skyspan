@@ -8,7 +8,7 @@ import { julianDate, subsolarPoint } from '../../src/core/astro.js';
 import { helioPositionOf } from '../../src/core/ephemeris.js';
 import { realElevation, setElevGrid } from '../../src/core/terrain.js';
 import { decodeElevBytes } from '../../src/data/elevation.js';
-import { encodeView, readLayers, readTime, portraitPose, MIN_JD, MAX_JD } from '../../src/core/viewState.js';
+import { encodeView, readLayers, readTime, readSharedView, portraitPose, MIN_JD, MAX_JD } from '../../src/core/viewState.js';
 
 test('还原跨日期变更线的高倍率地表，保留毫秒、图层开关与微小倾角', () => {
   const layers = new LayerManager();
@@ -85,4 +85,17 @@ test('分季节取景时地球中央有日照和海陆交界，时间变化不�
     }
   }
   assert.equal(distance.size, 1);
+});
+
+test('单文件视角码和站点链接均可还原，手动缩放保留距离并拒绝非场景内容', () => {
+  const cam = { yaw: -1, pitch: 0.45, distance: 218500000 };
+  const scene = { layers: new LayerManager(), jd: MAX_JD, focusId: 'saturn', cam };
+  const manual = encodeView(scene);
+  const framed = encodeView({ ...scene, _portrait: true });
+  assert.ok(!manual.has('fit'));
+  assert.equal(readSharedView('SkySpan?' + manual).toString(), manual.toString());
+  assert.equal(readSharedView('https://example.org/site/?' + framed + '#fragment').get('fit'), '1');
+  for (const name of ['太阳', 'https://example.org/?other=a', 'javascript:test?focus=moon', '?focus=constructor']) {
+    assert.equal(readSharedView(name), null);
+  }
 });

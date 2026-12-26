@@ -110,11 +110,11 @@ export class App {
         ? '地表 · ' + document.getElementById('h-geo').textContent.split(' · ')[0]
         : document.getElementById('ic-name').textContent,
       getViewQuery: () => this.stableView(),
-      onRestoreView: params => {
+      onRestoreView: (params, shared) => {
         this.setPlaying(false);
         this.setReverse(false, true);
         this.applyDeepLink(params);
-        this.ui.toast('已返回收藏的视角');
+        this.ui.toast(shared ? '已打开分享的视角' : '已返回收藏的视角');
       },
       onTimeScrub: (v) => this.scrubTime(v),
       onPlay: (on) => this.setPlaying(on),
@@ -173,8 +173,8 @@ export class App {
       : portraitPose(rec.body, rec.root.position, innerWidth, innerHeight, this.jd);
     this.cam.target.copy(rec.root.position);
     const { min, max } = this.zoomLimits();
-    const d = num('dist', pose.distance);
-    this._portrait = !params.has('dist') && !level && view !== 'surface';
+    this._portrait = (!params.has('dist') || params.get('fit') === '1') && !level && view !== 'surface';
+    const d = this._portrait ? pose.distance : num('dist', pose.distance);
     this.cam.distance = Math.max(min, Math.min(max, d > 0 ? d : pose.distance));
     this.cam.yaw = wrapAngle(num('yaw', pose.yaw));
     this.cam.pitch = Math.max(-1.45, Math.min(1.45, num('pitch', pose.pitch)));
@@ -206,7 +206,14 @@ export class App {
   }
 
   shareView() {
-    if (!this.stableView()) { this.ui.toast('镜头到达后就可以分享'); return; }
+    const query = this.stableView();
+    if (!query) { this.ui.toast('镜头到达后就可以分享'); return; }
+    if (location.protocol === 'file:') {
+      // 单文件可以改名或发给他人。分享码不包含本机文件路径。
+      const code = 'SkySpan?' + query;
+      this.ui.copyText(code, '视角已复制，粘贴到 SkySpan 搜索框即可打开');
+      return code;
+    }
     const url = this.buildShareURL();
     // 即使浏览器拒绝剪贴板，地址栏和手动复制框中的链接也必须是当前视角。
     try { history.replaceState(null, '', url); } catch { /* 本地文件可能限制历史记录 */ }
@@ -545,7 +552,6 @@ export class App {
     document.addEventListener('visibilitychange', () => {
       this.lastTime = performance.now();
       if (document.hidden) release();
-      else this.lastTime = performance.now();
     });
   }
 
