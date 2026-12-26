@@ -11,7 +11,6 @@ import { LAYERS, LayerManager } from '../data/layers.js';
 import { CITIES, FEATURE_LABELS } from '../data/coastlines.js';
 import { julianDate, norm2pi } from './astro.js';
 import { earthQuat, earthQuatInv } from './orientation.js';
-import { helioPositionOf } from './ephemeris.js';
 import { elevationAt, elevationLabel, primeRelief } from './terrain.js';
 
 import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, overviewLevel, portraitLayout, portraitPose } from './viewState.js';
@@ -1402,20 +1401,17 @@ export class App {
     const moonRec = this.solar.bodies.get('moon');
     const m = moonRec && moonRec.moonData;
     if (!m) return '';
-    const e = helioPositionOf('earth', this.jd);
-    if (!e) return '';
-    // 黄道坐标（Ecliptic MIN_JD）：地心太阳方向 = -地球日心位置
+    const e = this.solar.bodies.get('earth').root.position;
+    // J2000 黄道坐标：地心太阳方向 = -地球日心位置
     const ce = Math.cos(OBLIQUITY), se = Math.sin(OBLIQUITY);
     const yeq = -e.z, zeq = e.y;                 // 赤道坐标分量
     const ye = yeq * ce + zeq * se;              // 黄道 y 分量
     const lonSun = Math.atan2(-ye, -e.x);        // 地心太阳黄经
     const d = norm2pi(m.lon - lonSun);
-    // 照亮比例由日-月-地心真实几何求距角（相位角 = π − 距角），而非平面黄经近似
-    const sx = -e.x, sy = -e.y, sz = -e.z;
-    const md = Math.hypot(m.vec.x, m.vec.y, m.vec.z) || 1;
-    const sd = Math.hypot(sx, sy, sz) || 1;
-    const cosEl = Math.max(-1, Math.min(1, (m.vec.x * sx + m.vec.y * sy + m.vec.z * sz) / (md * sd)));
-    const k = (1 - cosEl) / 2;
+    // 在月心取指向地球和太阳的夹角。照亮比例为 (1 + cos i) / 2。
+    const sx = -e.x-m.vec.x, sy = -e.y-m.vec.y, sz = -e.z-m.vec.z;
+    const cosPhase = -(m.vec.x*sx + m.vec.y*sy + m.vec.z*sz) / (m.dist * Math.hypot(sx,sy,sz));
+    const k = (1 + Math.max(-1,Math.min(1,cosPhase))) / 2;
     const names = d < Math.PI * 0.125 || d > Math.PI * 1.875 ? '新月'
       : d < Math.PI * 0.375 ? '娥眉月'
       : d < Math.PI * 0.625 ? '上弦月'

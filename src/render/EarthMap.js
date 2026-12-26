@@ -7,7 +7,7 @@ import { getLandPolygons, getLakePolygons, getRivers, decodeNightCities, getIceP
 import { createPatchWorker } from '../core/workers.js';
 import { elevGrid, elevationColorLUT, elevationWorldFast } from '../core/terrain.js';
 import { mulberry32, subsolarPoint } from '../core/astro.js';
-import { helioPositionOf } from '../core/ephemeris.js';
+import { ephemeris, helioPositionOf } from '../core/ephemeris.js';
 import { rasterTypes } from './raster.js';
 import { createPatchJob, stepPatchJob } from './patchCore.js';
 
@@ -54,7 +54,8 @@ export class EarthMap {
 
   /** 当前时刻太阳下点缓存（同一 jd 多次图层绘制只算一次星历） */
   solarState(jd) {
-    if (this._ss && this._ssJd === jd) return this._ss;
+    if (this._ssJd === jd && this._ssSource === ephemeris.de440) return this._ss;
+    this._ssSource = ephemeris.de440;
     const e = helioPositionOf('earth', jd);
     const ss = subsolarPoint({ x: -e.x, y: -e.y, z: -e.z }, jd);
     const latR = ss.lat * Math.PI / 180;
@@ -212,12 +213,17 @@ export class EarthMap {
     return world;
   }
 
+  get solarSourceChanged() {
+    return this.layer('dayNight') && this._dnSource !== ephemeris.de440;
+  }
+
   /**
    * 昼夜晨昏线世界缓存：按太阳下点计算每像素太阳高度角，夜面压暗。
    * 仿真时刻变化超过 ~7 分钟才重算（jd 播放时每帧变化，缓存按需刷新）。
    */
   buildDayNightWorld(jd) {
-    if (this._dnWorld && this._dnJd !== null && Math.abs(jd - this._dnJd) < 0.005) return this._dnWorld;
+    if (this._dnWorld && !this.solarSourceChanged && Math.abs(jd - this._dnJd) < 0.005) return this._dnWorld;
+    this._dnSource = ephemeris.de440;
     // 时间推演的重绘间隔由 EarthDetail 统一控制，停在最后一帧时不漏更新。
     const w = DN_W, h = DN_H;
     const st = this.solarState(jd);

@@ -198,7 +198,7 @@ export class EarthDetail {
       this.buildGeometry();
     }
     const timeMoved = jdb !== this._jdb && now - this._lastDyn >= 150;
-    if (!waiting && (needWindow || em.patchReady || timeMoved)) {
+    if (!waiting && (needWindow || em.patchReady || timeMoved || em.solarSourceChanged)) {
       this._lastDyn = now;
       this._jdb = jdb;
       em.render();

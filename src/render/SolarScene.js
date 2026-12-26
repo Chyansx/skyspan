@@ -480,7 +480,7 @@ export class SolarScene {
         const parent = this.bodies.get(body.parent);
         if (parent) {
           if (body.id === 'moon') {
-            // 月球：astronomy-engine 真实历表（ELP 级）
+            // 月球与地球位置使用同一套星历。
             const m = moonGeocentric(jd);
             root.position.set(
               parent.root.position.x + m.vec.x,

@@ -1,7 +1,7 @@
 // 太阳系天体数据
 // 轨道根数来源：JPL Approximate Positions of the Major Planets（Standish, 1800–2050），
 // 精度约数角秒（行星）；矮行星/小天体用 JPL SBDB 或公开轨道根数近似（含长期变率 dL 等）。
-// 高精度米级模式：可选加载 JPL DE440 二进制历表（见 core/ephemeris.js）。
+// 轨道根数用于绘制轨道与小天体定位。行星位置优先使用星历（见 core/ephemeris.js）。
 //
 // 字段约定：
 //   a(AU) e i(deg) L(deg) peri(deg, 近日点黄经 ϖ) node(deg, 升交点黄经 Ω) + 每儒略世纪变率 d*
