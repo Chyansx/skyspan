@@ -253,6 +253,8 @@ export class App {
   onLayerChange(id, on) {
     const s = this.solar;
     switch (id) {
+      case 'clouds': s.bodies.get('earth').mat.uniforms.uClouds.value = on; break;
+      case 'dayNight': s.bodies.get('earth').mat.uniforms.uDayNight.value = on; break;
       case 'stars':      s.stars.visible = on; break;
       case 'asteroids':  if (s.asteroids) s.asteroids.visible = on; break;
       case 'kuiper':     if (s.kuiper) s.kuiper.visible = on; break;
@@ -1195,11 +1197,6 @@ export class App {
       rec.mesh.material.transparent = b > 0.001;
       rec.mesh.visible = visible;
     }
-    if (rec.clouds) {
-      const cu = rec.clouds.material.uniforms;
-      if (cu && cu.uFade) cu.uFade.value = 1 - b;
-      rec.clouds.visible = visible && this.layers.get('clouds');
-    }
   }
 
   /** 过渡系数缓动：向目标 earthBlend 指数趋近（约 0.8 s 完成），保证进出动画连贯 */
@@ -1335,6 +1332,7 @@ export class App {
 
     for (const [id, rec] of this.solar.bodies) {
       const t = rec.body.type;
+      if (this.cam.distance < 4e9 && !rec.isMoon && id !== this.focusId && !rec.mesh.visible) continue;
       const isMoon = !!rec.isMoon;
       if (isMoon) {
         if (!this.layers.get('moons') || logD > 9.4) continue;

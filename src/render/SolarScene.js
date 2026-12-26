@@ -12,11 +12,13 @@ import { earthQuat } from '../core/orientation.js';
 import { ephemeris, moonGeocentric } from '../core/ephemeris.js';
 import { iauOrientation, hasIAU } from '../core/rotation.js';
 import {
-  PLANET_VERT, PLANET_FRAG, GLOW_VERT, GLOW_FRAG,
+  PLANET_VERT, PLANET_FRAG, GLOW_FRAG,
   RING_VERT, RING_FRAG, STARS_VERT, STARS_FRAG, TAIL_FRAG,
-  CLOUD_VERT, CLOUD_FRAG, BELT_VERT, BELT_FRAG
+  BELT_VERT, BELT_FRAG
 } from '../shaders/planet.glsl.js';
 import { buildEarthTextures } from './earthTexture.js';
+import { buildCloudTexture, buildGalaxyTexture } from './weather.js';
+import { EARTH_FRAG, CLOUD_FRAG, ATMOSPHERE_FRAG } from '../shaders/earth.glsl.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -68,15 +70,12 @@ export class SolarScene {
     this.focusOrbit = 'sun';       // 当前聚焦天体：其轨道线平滑高亮
     // 近地相机相对渲染：场景整体平移 -cameraWorldPos，使近地顶点坐标保持在小量级（float32 精度）
     this.sceneShift = null;
-    this._sunPos = new THREE.Vector3();
     this._tmp = new THREE.Vector3();
     this._tmpQ = new THREE.Quaternion();
     this._tmpV = new THREE.Vector3();
     this._tailDir = new THREE.Vector3(0, -1, 0);
 
-    // 默认 1x1 黑色纹理（非贴图材质共用，避免 sampler 未绑定）
-    this._blankTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
-    this._blankTex.needsUpdate = true;
+    this.weather = buildCloudTexture();
     this._glowTex = this.makeGlowTexture();   // 远处行星/矮行星/彗星的柔光标记
     const { map: earthTex, lights: earthLights } = buildEarthTextures(this.renderer.capabilities.getMaxAnisotropy());
     this.earthTex = earthTex;
@@ -111,7 +110,6 @@ export class SolarScene {
   buildStars() {
     const pos = [], col = [], size = [], twk = [];
     const R = 1e12;
-    const tmp = new THREE.Color();
 
     // 1) 真实恒星（Yale BSC5 全表 9096 颗，J2000 赤经/赤纬/星等/B-V 色指数）
     const cat = getStars();
@@ -123,7 +121,7 @@ export class SolarScene {
       const b = Math.max(0.02, Math.min(1, (6.6 - mag) / 8.0));
       const lum = 0.16 + 0.84 * Math.pow(b, 0.85);
       col.push(rgb[0] * lum, rgb[1] * lum, rgb[2] * lum);
-      size.push(1.25 + b * b * 7.2);
+      size.push(1.95 + b * b * 7.2);
       twk.push(mag < 2.2 ? 0.05 : 0.22);
     }
 
@@ -133,7 +131,7 @@ export class SolarScene {
       [0.72, 0.82, 1.0], [0.95, 0.95, 1.0], [1.0, 0.95, 0.82],
       [1.0, 0.82, 0.62], [1.0, 0.70, 0.50], [0.80, 0.86, 0.98]
     ];
-    const N = 16000;
+    const N = 23000;
     for (let i = 0; i < N; i++) {
       const u = rnd() * 2 - 1, th = rnd() * Math.PI * 2;
       const s = Math.sqrt(1 - u * u);
@@ -141,7 +139,7 @@ export class SolarScene {
       const p = palette[(rnd() * palette.length) | 0];
       const b = 0.25 + Math.pow(rnd(), 3) * 0.75;
       col.push(p[0] * b, p[1] * b, p[2] * b);
-      size.push(0.9 + Math.pow(rnd(), 5) * 2.2);
+      size.push(1.45 + Math.pow(rnd(), 5) * 2.35);
       twk.push(0.5 + rnd() * 0.5);
     }
 
@@ -149,7 +147,7 @@ export class SolarScene {
     const gp = raDecToVec(12.86, 27.13);                    // 银河北极
     const e1 = new THREE.Vector3().crossVectors(gp, UP).normalize();
     const e2 = new THREE.Vector3().crossVectors(gp, e1).normalize();
-    const NB = 9000;
+    const NB = 14000;
     for (let i = 0; i < NB; i++) {
       const l = rnd() * Math.PI * 2;
       const b = (rnd() + rnd() + rnd() - 1.5) * 0.22;        // ±19° 高斯近似
@@ -160,7 +158,7 @@ export class SolarScene {
       pos.push(x * R, y * R, z * R);
       const b2 = 0.14 + rnd() * 0.28;
       col.push(0.82 * b2, 0.86 * b2, 1.0 * b2);
-      size.push(0.8 + rnd() * 0.9);
+      size.push(1.2 + rnd() * 1.1);
       twk.push(0.3 + rnd() * 0.5);
     }
 
@@ -172,7 +170,7 @@ export class SolarScene {
     const m = new THREE.ShaderMaterial({
       vertexShader: STARS_VERT,
       fragmentShader: STARS_FRAG,
-      uniforms: { uTime: { value: 0 } },
+      uniforms: { uTime: { value: 0 }, uRatio: { value: this._dpr } },
       // 不设 transparent：归入不透明队列并借 renderOrder=-10 最先绘制，随后天体的不透明片元覆盖星空
       transparent: false,
       depthWrite: false,
@@ -182,6 +180,15 @@ export class SolarScene {
     this.stars = new THREE.Points(g, m);
     this.stars.renderOrder = -10;        // 星空最先绘制（不参与对数深度缓冲，避免被天体遮挡错误）
     this.stars.frustumCulled = false;
+    const dust = new THREE.Mesh(
+      new THREE.SphereGeometry(R, 64, 32),
+      new THREE.MeshBasicMaterial({
+        map: buildGalaxyTexture(), side: THREE.BackSide, depthTest: false, depthWrite: false
+      })
+    );
+    dust.renderOrder = -11;
+    dust.quaternion.setFromUnitVectors(UP, new THREE.Vector3(gp.x, gp.y, gp.z));
+    this.stars.add(dust);
     this.scene.add(this.stars);
   }
 
@@ -190,27 +197,42 @@ export class SolarScene {
     const type = typeOf(body);
     const c = new THREE.Color(body.color ?? 0x999999);
     const c2 = c.clone().offsetHSL(0.02, -0.06, type === 1 ? 0.20 : 0.12);
-    return new THREE.ShaderMaterial({
-      vertexShader: PLANET_VERT,
-      fragmentShader: PLANET_FRAG,
-      uniforms: {
-        uColor:  { value: c },
-        uColor2: { value: c2 },
-        uCamPos: { value: new THREE.Vector3() },
-        uSunPos: { value: new THREE.Vector3(0, 0, 0) },
-        uAtmo:   { value: atmoOf(body) },
-        uTime:   { value: 0 },
-        uSeed:   { value: (body.id.length * 7.13 + body.id.charCodeAt(0) * 0.31) % 100 },
-        uId:     { value: BODY_UIDS[body.id] ?? 0 },
-        uLight:  { value: 1.12 },
-        uSpec:   { value: isEarth ? 1 : 0 },
-        uSpot:   { value: body.id === 'jupiter' ? 1 : 0 },
-        uType:   { value: type },
-        uMap:    { value: isEarth ? this.earthTex : this._blankTex },
-        uLights: { value: isEarth ? this.earthLights : this._blankTex },
-        uFade:   { value: 1 }
-      }
+    const uniforms = {
+      uSunDir: { value: new THREE.Vector3() },
+      uTime: { value: 0 }
+    };
+    if (isEarth) Object.assign(uniforms, {
+      uMap: { value: this.earthTex }, uLights: { value: this.earthLights },
+      uWeather: { value: this.weather }, uClouds: { value: true },
+      uDayNight: { value: true }, uFade: { value: 1 }
     });
+    else Object.assign(uniforms, {
+      uColor: { value: c }, uColor2: { value: c2 },
+      uAtmo: { value: atmoOf(body) },
+      uPole: { value: UP.clone() },
+      uSeed: { value: (body.id.length * 7.13 + body.id.charCodeAt(0) * 0.31) % 100 },
+      uId: { value: BODY_UIDS[body.id] ?? 0 }
+    });
+    return new THREE.ShaderMaterial({
+      name: isEarth ? 'Earth' : 'Planet' + type,
+      vertexShader: PLANET_VERT, fragmentShader: isEarth ? EARTH_FRAG : PLANET_FRAG,
+      defines: { BODY_TYPE: type }, uniforms
+    });
+  }
+
+  buildShell(rec, scale, fragmentShader, glow = false) {
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: PLANET_VERT, fragmentShader,
+      uniforms: { ...rec.mat.uniforms, uShell: { value: scale } },
+      transparent: true, depthWrite: false,
+      side: glow ? THREE.BackSide : THREE.FrontSide,
+      blending: glow ? THREE.AdditiveBlending : THREE.NormalBlending
+    });
+    const mesh = new THREE.Mesh(rec.mesh.geometry, mat);
+    mesh.scale.setScalar(rec.body.radius * scale);
+    mesh.renderOrder = glow ? 2 : 1;
+    rec.tilt.add(mesh);
+    return mesh;
   }
 
   buildBodies() {
@@ -224,15 +246,16 @@ export class SolarScene {
       if (!iau) tilt.rotation.z = (body.tilt || 0) * DEG;
       root.add(tilt);
 
-      const seg = body.id === 'sun' ? 96 : (body.type === 'planet' ? 96 : 40);
+      const seg = body.type === 'planet' || body.id === 'sun' ? 160 : 72;
       const mat = this.makeMaterial(body);
       const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, seg, Math.max(16, seg / 2)), mat);
       mesh.scale.setScalar(body.radius);
       mesh.userData.body = body;
       tilt.add(mesh);
+      Object.assign(rec, { tilt, mesh, mat, iau });
 
       // 远处光晕：行星在太阳系全景中只有几个像素，柔和光晕让它们可辨且不抢戏
-      if (body.type !== 'star') {
+      {
         const sm = new THREE.SpriteMaterial({
           map: this._glowTex,
           color: new THREE.Color(body.color ?? 0xffffff),
@@ -246,27 +269,9 @@ export class SolarScene {
         rec.glow = glow;
       }
 
-      // 地球云层球（独立壳层 + 差速漂移动画）
       if (body.id === 'earth') {
-        const cloudMat = new THREE.ShaderMaterial({
-          vertexShader: CLOUD_VERT,
-          fragmentShader: CLOUD_FRAG,
-          uniforms: {
-            uCamPos: { value: new THREE.Vector3() },
-            uSunPos: { value: new THREE.Vector3(0, 0, 0) },
-            uTime:   { value: 0 },
-            uFade:   { value: 1 }
-          },
-          transparent: true,
-          depthWrite: false
-        });
-        const clouds = new THREE.Mesh(
-          new THREE.SphereGeometry(body.radius * 1.018, seg, Math.max(16, seg / 2)),
-          cloudMat
-        );
-        clouds.renderOrder = 1;
-        tilt.add(clouds);
-        rec.clouds = clouds;
+        rec.clouds = this.buildShell(rec, 1.003, CLOUD_FRAG);
+        rec.atmosphere = this.buildShell(rec, 1.14, ATMOSPHERE_FRAG, true);
       }
 
       // 行星环（程序化条带 + 缝隙）
@@ -277,14 +282,13 @@ export class SolarScene {
           vertexShader: RING_VERT,
           fragmentShader: RING_FRAG,
           uniforms: {
-            uColor:  { value: new THREE.Color(body.id === 'saturn' ? 0xe2d2ac : 0x9fd6dc) },
-            uColor2: { value: new THREE.Color(body.id === 'saturn' ? 0xb59a72 : 0x7fb6c0) },
+            uColor:  { value: new THREE.Color(body.id === 'saturn' ? 0xf3eada : 0x9fd6dc) },
+            uColor2: { value: new THREE.Color(body.id === 'saturn' ? 0xb6a793 : 0x7fb6c0) },
             uInner:  { value: inner },
             uOuter:  { value: outer },
             uGap:    { value: body.id === 'saturn' ? 0.62 : 0.48 },
             uKind:   { value: body.id === 'saturn' ? 1 : 0 },
-            uSunPos: { value: new THREE.Vector3() },
-            uPlanetPos: { value: new THREE.Vector3() },
+            uSunDir: mat.uniforms.uSunDir,
             uPlanetR: { value: body.radius }
           },
           transparent: true,
@@ -298,32 +302,7 @@ export class SolarScene {
         rec.ringMat = ringMat;
       }
 
-      // 太阳日冕光晕（两层菲涅尔球）
-      if (body.id === 'sun') {
-        for (const [scale, power, gain, colHex] of [
-          [1.45, 3.2, 0.55, 0xffb347],
-          [2.4, 2.4, 0.16, 0xff8a2a]
-        ]) {
-          const glow = new THREE.Mesh(
-            new THREE.SphereGeometry(body.radius * scale, 48, 24),
-            new THREE.ShaderMaterial({
-              vertexShader: GLOW_VERT,
-              fragmentShader: GLOW_FRAG,
-              uniforms: {
-                uColor: { value: new THREE.Color(colHex) },
-                uCamPos: { value: new THREE.Vector3() },
-                uPower: { value: power },
-                uGain: { value: gain },
-                uTime: { value: 0 }
-              },
-              transparent: true,
-              depthWrite: false,
-              blending: THREE.AdditiveBlending
-            })
-          );
-          root.add(glow);
-        }
-      }
+      if (body.id === 'sun') rec.atmosphere = this.buildShell(rec, 3.2, GLOW_FRAG, true);
 
       // 彗尾（沿远离太阳方向延伸的锥体）
       if (body.type === 'comet') {
@@ -348,7 +327,6 @@ export class SolarScene {
       }
 
       this.scene.add(root);
-      rec.tilt = tilt; rec.mesh = mesh; rec.mat = mat; rec.iau = iau;
       this.bodies.set(body.id, rec);
     }
   }
@@ -361,7 +339,7 @@ export class SolarScene {
     for (const moon of MOONS) {
       const mat = this.makeMaterial({ ...moon, type: 'moon' });
       const root = new THREE.Group();
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), mat);
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 48), mat);
       mesh.scale.setScalar(moon.radius);
       mesh.userData.body = moon;
       root.add(mesh);
@@ -557,56 +535,44 @@ export class SolarScene {
   update(jd, cameraPos, dt = 1 / 60) {
     const t = (performance.now() - this.startTime) / 1000;
     const easeK = 1 - Math.exp(-dt * 7.5);
+    const eye = this.sceneShift || cameraPos;
+    const focusId = this.focusOrbit;
+    const focusParent = this.bodies.get(focusId);
+    const focalDist = eye.distanceTo(focusParent.root.position);
+    const pixels = innerHeight / (2 * Math.tan(this.camera.fov * DEG / 2));
     for (const rec of this.bodies.values()) {
       const { root, mat } = rec;
       const tail = root.userData.tail;
       if (tail?.visible) tail.material.uniforms.uTime.value = t;
       if (mat.uniforms.uTime) mat.uniforms.uTime.value = t;
-      if (mat.uniforms.uCamPos) mat.uniforms.uCamPos.value.copy(cameraPos);
-      // 光晕仅在天体很远（屏幕上是小点）时显示；靠近后收起避免淹没表面
+      mat.uniforms.uSunDir.value.copy(root.position).normalize().negate();
+      if (rec.ringMat) mat.uniforms.uPole.value.copy(UP).applyQuaternion(rec.tilt.quaternion);
+
+      // 角半径小于一个像素时只画标记，避免对不可分辨的天体编译并执行昂贵的程序化材质。
+      const dist = Math.max(1, eye.distanceTo(root.position));
+      const r = rec.body.radius * pixels / dist;
+      const visible = r > 0.85 && (mat.uniforms.uFade?.value ?? 1) > 0.005;
+      rec.mesh.visible = visible;
+      if (rec.ring) rec.ring.visible = visible;
+      if (rec.atmosphere) rec.atmosphere.visible = visible;
+      if (rec.clouds) rec.clouds.visible = visible && mat.uniforms.uClouds.value;
       if (rec.glow) {
-        const dx = cameraPos.x - root.position.x, dy = cameraPos.y - root.position.y, dz = cameraPos.z - root.position.z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        const r = rec.body.radius;
-        const vis = rec.mesh.visible && dist > r * 42;
-        rec.glow.visible = vis;
-        if (vis) {
-          const k = Math.max(0, Math.min(1, (dist - r * 42) / (r * 90)));
-          rec.glow.material.opacity = 0.16 + 0.4 * k;
+        const sun = rec.body.type === 'star';
+        const tiny = rec.body.type !== 'planet' && !sun;
+        rec.glow.visible = r < 12 && !this.sceneShift && (focalDist >= 4e9 || sun);
+        if (rec.glow.visible) {
+          rec.glow.scale.setScalar(Math.max(sun ? 41 : tiny ? 9 : 14, r * 5) * dist / pixels);
+          rec.glow.material.opacity = (sun ? 1 : tiny ? 0.48 : 0.88) * Math.min(1, (12 - r) * 0.1);
         }
       }
-      // 云层球
-      if (rec.clouds) {
-        const cu = rec.clouds.material.uniforms;
-        cu.uTime.value = t;
-        cu.uCamPos.value.copy(cameraPos);
-      }
-    }
-
-    // 太阳世界坐标（场景平移时用于着色器光照方向）
-    const sunRecPos = this.bodies.get('sun');
-    this._sunPos.set(0, 0, 0);
-    if (sunRecPos) this._sunPos.copy(sunRecPos.root.position);
-    if (this.sceneShift) this._sunPos.sub(this.sceneShift);
-    for (const [, rec] of this.bodies) {
-      if (rec.mat && rec.mat.uniforms.uSunPos) rec.mat.uniforms.uSunPos.value.copy(this._sunPos);
-      if (rec.clouds && rec.clouds.material.uniforms.uSunPos) rec.clouds.material.uniforms.uSunPos.value.copy(this._sunPos);
-    }
-
-    // 行星环：太阳/行星位置（场景平移时同步减去平移量）+ 本影
-    for (const [, rec] of this.bodies) {
-      if (!rec.ringMat) continue;
-      const ru = rec.ringMat.uniforms;
-      ru.uSunPos.value.copy(this._sunPos);
-      ru.uPlanetPos.value.copy(rec.root.position);
-      if (this.sceneShift) ru.uPlanetPos.value.sub(this.sceneShift);
     }
 
     // 星带差速旋转
     const phiDays = jd - J2000;
     if (this.asteroids) this.asteroids.material.uniforms.uPhi.value = phiDays;
     if (this.kuiper) this.kuiper.material.uniforms.uPhi.value = phiDays;
-    if (this.stars && this.stars.material.uniforms) this.stars.material.uniforms.uTime.value = t;
+    this.stars.material.uniforms.uTime.value = t;
+    this.stars.material.uniforms.uRatio.value = this.renderer.getPixelRatio();
 
     // 卫星轨道线跟随母星
     for (const { line, body } of this.moonOrbitLines) {
@@ -615,29 +581,19 @@ export class SolarScene {
     }
 
     // 聚焦高亮：当前聚焦天体轨道线平滑提亮，其余轨道线略压暗
-    const focusId = this.focusOrbit;
-    const focusParent = this.bodies.get(focusId);
     const focusParentId = focusParent && focusParent.isMoon ? focusParent.body.parent : focusId;
+    // 小视场时行星轨道只是穿过近景的直线；在全景层级渐显。
+    const orbitFade = THREE.MathUtils.smoothstep(focalDist, 4e9, 4e10);
     for (const { line, body, base } of this.orbitLines) {
       const target = body.id === focusParentId ? Math.min(0.95, base * 2.1) : base * 0.82;
       const cur = line.material.opacity;
-      line.material.opacity = cur + (target - cur) * easeK;
+      line.material.colorWrite = orbitFade > 0;
+      line.material.opacity = orbitFade ? cur + (target * orbitFade - cur) * easeK : 0;
     }
     for (const { line, body, base } of this.moonOrbitLines) {
       const target = (body.id === focusId || body.parent === focusId) ? Math.min(0.95, base * 2.2) : base * 0.85;
       const cur = line.material.opacity;
       line.material.opacity = cur + (target - cur) * easeK;
-    }
-
-    // 日冕光晕相机位置与脉动时间
-    const sunRec = this.bodies.get('sun');
-    if (sunRec) {
-      sunRec.root.traverse(o => {
-        if (o.material && o.material.uniforms && o.material.uniforms.uPower) {
-          o.material.uniforms.uCamPos.value.copy(cameraPos);
-          if (o.material.uniforms.uTime) o.material.uniforms.uTime.value = t;
-        }
-      });
     }
 
     // 星空球跟随相机（视差无穷远），并按远平面动态缩放：
@@ -662,7 +618,7 @@ export class SolarScene {
     this.sceneShift = v ? this.sceneShift ? this.sceneShift.copy(v) : v.clone() : null;
     if (v) this.scene.position.set(-v.x, -v.y, -v.z);
     else this.scene.position.set(0, 0, 0);
-    this.scene.updateMatrixWorld(true);
+    // renderer.render 在同一帧统一更新世界矩阵。
   }
 
   resize(w = innerWidth, h = innerHeight) {
