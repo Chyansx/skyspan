@@ -206,8 +206,8 @@ ${SMALL_WORLDS}
   #else
     // 反照率、撞击坑两方向坡度、月海四个通道。法线随天体旋转，坑壁阴影随太阳方向变化。
     float large = fbm(p*3.3+uSeed,5);
-    float rough = fbm(p*35.0,4);
-    bool moon = uId > 8.5 && uId < 9.5;
+    bool moon = uId == 9.;
+    float rough = fbm(p*35.0 + vec3(0.,0.,moon ? 0. : uSeed),4);
     vec2 coord = moon ? vUv : vUv + vec2(uSeed*0.19,0.);
     vec4 surface = uRelief ? texture2D(uImpact,coord) : vec4(0.5,0.5,0.5,0.);
     float maria = 0.;
@@ -239,21 +239,11 @@ ${SMALL_WORLDS}
         col *= mix(vec3(0.28,0.20,0.17),vec3(1.29,1.36,1.41),frost);
         float ridge = exp(-abs(p.y) * 78.);
         litNormal = normalize(litNormal + 0.42*ridge*sign(p.y)*north);
-      } else if (uId == 16.) { // 土卫一的赫歇尔撞击坑
-        vec3 center = normalize(vec3(0.73,-0.05,-0.68));
-        float r = length(p - center) * 3.02 + rough*0.04;
-        vec3 radial = p-center*dot(p,center);
-        vec3 axis = east*dot(radial,vec3(p.z,0.,-p.x)) + north*radial.y;
-        axis /= max(0.0001,length(axis));
-        float wall = smoothstep(0.25,0.9,r)*(1.-smoothstep(0.9,1.,r));
-        float peak = smoothstep(0.,0.12,r)*(1.-smoothstep(0.12,0.28,r));
-        float rim = smoothstep(0.96,1.,r)*(1.-smoothstep(1.,1.22,r));
-        litNormal = normalize(litNormal + axis*(0.48*peak + 0.33*rim - 0.60*wall));
-        col *= 1.+0.32*rim+0.2*peak-0.12*wall;
       } else if (uId == 17.) { // 木卫四：密集的亮色溅射痕
         col *= 0.81;
         col += max(0.,albedo - 0.02) * 1.39;
       }
+      basinRelief(p,n,large,rough,col,litNormal);
     }
   #endif
 

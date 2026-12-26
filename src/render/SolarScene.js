@@ -17,7 +17,7 @@ import {
   BELT_VERT, BELT_FRAG
 } from '../shaders/planet.glsl.js';
 import { buildEarthTextures } from './earthTexture.js';
-import { FIGURES } from '../data/figures.js';
+import { BASINS, FIGURES } from '../data/figures.js';
 import { bodyGeometry } from './figures.js';
 import { sampleLunarOrbit } from './lunarOrbit.js';
 import { buildImpactTexture } from './impacts.js';
@@ -28,7 +28,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 function typeOf(body) {
   if (body.type === 'comet') return 8;
-  if (['europa','enceladus','ganymede','dione','miranda','ariel','triton'].includes(body.id)) return 9;
+  if (['europa','enceladus','ganymede','dione','miranda','ariel','triton','titania'].includes(body.id)) return 9;
   if (body.id === 'io') return 10;
   if (body.id === 'titan') return 11;
   if (body.id === 'pluto') return 12;
@@ -44,7 +44,8 @@ function typeOf(body) {
 const BODY_UIDS = {
   sun: 0, mercury: 1, venus: 2, earth: 3, mars: 4,
   jupiter: 5, saturn: 6, uranus: 7, neptune: 8, moon: 9,
-  europa: 10, enceladus: 11, ganymede: 12, triton: 13, charon: 14, iapetus: 15, mimas: 16, callisto: 17
+  europa: 10, enceladus: 11, ganymede: 12, triton: 13, charon: 14, iapetus: 15, mimas: 16, callisto: 17,
+  tethys: 18, umbriel: 19, ceres: 20, dione: 21, miranda: 22, ariel: 23, titania: 24
 };
 
 function atmoOf(body) {
@@ -220,6 +221,7 @@ export class SolarScene {
       uRadius: { value: body.radius }
     };
     if ([0,7,9,12].includes(type)) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: false}});
+    if (type === 0) uniforms.uBasin = { value: new THREE.Vector4(...(BASINS[body.id] || [0,0,0,0])) };
     if (isEarth) Object.assign(uniforms, {
       uMap: { value: this.earthTex }, uLights: { value: this.earthLights },
       uWeather: { value: this.weather }, uClouds: { value: true },
@@ -229,7 +231,8 @@ export class SolarScene {
       uColor: { value: c }, uColor2: { value: c2 },
       uAtmo: { value: atmoOf(body) },
       uPole: { value: UP.clone() },
-      uSeed: { value: (body.id.length * 7.13 + body.id.charCodeAt(0) * 0.31) % 100 },
+      // 完整标识决定噪声相位，避免同首字母、同长度的卫星共用一片地形。
+      uSeed: { value: 100 * mulberry32([...body.id].reduce((n,c) => Math.imul(n,31)+c.charCodeAt(0),0))() },
       uId: { value: BODY_UIDS[body.id] ?? 0 }
     });
     return new THREE.ShaderMaterial({

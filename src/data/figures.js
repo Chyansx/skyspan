@@ -14,6 +14,16 @@ export const FIGURES = {
   proteus:  [1.06, 0.95, 1.01, 0.072]
 };
 
+// 显著地貌的示意中心（本体坐标）和坑口相对半径。着色器在周围的小坑之上重建
+// 主坑的坑底、内壁、峰和溅射物，坑口的破损程度由同一片地形噪声控制。
+export const BASINS = {
+  mimas:   [-0.36, -0.03,  0.93, 0.33],  // 赫歇尔
+  tethys:  [-0.52,  0.54,  0.66, 0.42],  // 奥德修斯
+  umbriel: [-0.83, -0.14, -0.54, 0.11],  // 乌文达
+  ceres:   [-0.48,  0.34,  0.81, 0.10],  // 奥卡托
+  phobos:  [ 0.66,  0.02,  0.75, 0.39]   // 斯蒂克尼
+};
+
 export function figureExtent(body) {
   const axes = FIGURES[body.id];
   return axes ? axes[0] * (1 + axes[3]) : 1;
