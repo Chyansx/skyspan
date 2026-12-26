@@ -1,0 +1,74 @@
+// 相机取景、时间范围与分享参数。书签和深链复用同一份场景描述。
+import { DEG, J2000 } from '../data/constants.js';
+import { dateFromJD, julianDate } from './astro.js';
+import { LAYERS } from '../data/layers.js';
+
+export const MIN_JD = J2000 - 0.5; // UTC 2000-01-01 00:00
+export const MAX_JD = MIN_JD + 36525;
+export const clampTime = jd => Math.min(MAX_JD, Math.max(MIN_JD, jd));
+export const wrapLongitude = lon => ((lon % 360 + 540) % 360) - 180;
+export const wrapAngle = rad => Math.abs(rad) <= Math.PI ? rad : Math.atan2(Math.sin(rad), Math.cos(rad));
+
+export function readTime(params, fallback) {
+  const iso = params.get('t');
+  if (iso) {
+    const date = new Date(iso);
+    if (Number.isFinite(date.valueOf())) return clampTime(julianDate(date));
+  }
+  const raw = params.get('jd');
+  return raw?.trim() && Number.isFinite(+raw) ? clampTime(+raw) : fallback;
+}
+
+// 目标由真实星历决定。改变拍摄角度使日夜交界和行星环可见，不旋转光源。
+// 球的投影半径为 R / sqrt(d² - R²)，竖屏另按环外径和屏宽约束取景。
+export function portraitPose(body, position, width, height) {
+  const { x, y, z } = position;
+  const sunYaw = Math.atan2(-x, -z);
+  const sunPitch = Math.atan2(-y, Math.hypot(x, z));
+  let yaw = sunYaw + 48 * DEG;
+  let pitch = 0.18 + sunPitch * 0.3;
+  const aspect = width / Math.max(1, height);
+  if (body.id === 'sun') { yaw = 0.55; pitch = 0.19; }
+  if (body.id === 'saturn') pitch = sunPitch < -0.15 ? -0.44 : 0.46;
+  if (body.id === 'uranus') pitch = 0.36;
+  const extent = body.ring ? 2.35 : 1;
+  const fill = Math.min(body.ring ? 0.44 : 0.675, aspect * (width <= 760 ? 0.86 : 0.64) / extent);
+  const distance = body.radius * Math.hypot(1, 1 / (fill * Math.tan(24 * DEG)));
+  return { yaw: wrapAngle(yaw), pitch, distance };
+}
+
+export function encodeView({ jd, layers, earthBlend, surf, cam, focusId }) {
+  const p = new URLSearchParams();
+  p.set('t', dateFromJD(jd).toISOString().replace(/\.000Z$/, 'Z'));
+  if (earthBlend > 0.5) {
+    p.set('view', 'surface');
+    p.set('lon', wrapLongitude(surf.lon).toFixed(8));
+    p.set('lat', surf.lat.toFixed(8));
+    p.set('zoom', String(surf.zoom));
+    if (surf.tilt) p.set('tilt', String(surf.tilt));
+    if (surf.heading) p.set('heading', String(wrapAngle(surf.heading)));
+  } else {
+    p.set('focus', focusId);
+    const shortDist = cam.distance.toExponential(5);
+    p.set('dist', +shortDist === cam.distance ? shortDist : String(cam.distance));
+    p.set('yaw', String(cam.yaw));
+    p.set('pitch', String(cam.pitch));
+    const d = Math.log10(cam.distance);
+    if (d >= 10.5) p.set('view', d >= 13.2 ? 'solar' : d >= 12 ? 'outer' : 'inner');
+  }
+  for (const on of [true, false]) {
+    const ids = LAYERS.filter(l => l.default !== on && layers.get(l.id) === on).map(l => l.id);
+    if (ids.length) p.set(on ? 'on' : 'off', ids.join(','));
+  }
+  return p;
+}
+
+// 仅接受已登记的图层；旧链接的 elevation=1 仍然优先。
+export function readLayers(params) {
+  const enabled = new Set((params.get('on') || '').split(','));
+  const disabled = new Set((params.get('off') || '').split(','));
+  return Object.fromEntries(LAYERS.map(l => [
+    l.id, l.id === 'elevation' && params.get('elevation') === '1'
+      ? true : disabled.has(l.id) ? false : enabled.has(l.id) || l.default
+  ]));
+}

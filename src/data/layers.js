@@ -43,9 +43,9 @@ export class LayerManager {
     this.state = { ...DEFAULT_LAYERS };
     this.onChange = onChange;
   }
-  get(id) { return !!this.state[id]; }
+  get(id) { return Object.hasOwn(this.state, id) && this.state[id]; }
   set(id, on, silent = false) {
-    if (!(id in this.state)) return;
+    if (!Object.hasOwn(this.state, id) || this.state[id] === !!on) return;
     this.state[id] = !!on;
     if (!silent) this.onChange && this.onChange(id, !!on);
   }

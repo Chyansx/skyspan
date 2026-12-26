@@ -467,14 +467,14 @@ export class SolarScene {
     }
   }
 
-  /** 每帧更新天体位置、自转、着色器 uniform */
-  update(jd, cameraPos, dt = 1 / 60) {
-    const t = (performance.now() - this.startTime) / 1000;
+  // 先解算本帧天体位置，再更新相机。暂停时复用结果；跳转、倒放和高速播放共用一次解算。
+  updatePositions(jd) {
+    if (this._positionJD === jd && this._ephemeris === ephemeris.de440) return;
+    this._positionJD = jd;
+    this._ephemeris = ephemeris.de440;
     const tmp = this._tmp, tmpQ = this._tmpQ, tmpV = this._tmpV;
-    const easeK = 1 - Math.exp(-dt * 7.5);
-
     for (const [id, rec] of this.bodies) {
-      const { root, body, mat, mesh } = rec;
+      const { root, body, mesh } = rec;
       if (rec.isMoon) {
         const parent = this.bodies.get(body.parent);
         if (parent) {
@@ -547,10 +547,20 @@ export class SolarScene {
             const len = AU * 0.28 * Math.min(2.2, Math.pow(1.6 / rAU, 1.3));
             tail.scale.set(len * 0.06, len, len * 0.06);
             tail.material.uniforms.uColor.value.setHex(body.color).multiplyScalar(Math.min(1, 1.4 / rAU));
-            tail.material.uniforms.uTime.value = t;
           }
         }
       }
+    }
+  }
+
+  /** 按当前相机更新光照与动态材质 */
+  update(jd, cameraPos, dt = 1 / 60) {
+    const t = (performance.now() - this.startTime) / 1000;
+    const easeK = 1 - Math.exp(-dt * 7.5);
+    for (const rec of this.bodies.values()) {
+      const { root, mat } = rec;
+      const tail = root.userData.tail;
+      if (tail?.visible) tail.material.uniforms.uTime.value = t;
       if (mat.uniforms.uTime) mat.uniforms.uTime.value = t;
       if (mat.uniforms.uCamPos) mat.uniforms.uCamPos.value.copy(cameraPos);
       // 光晕仅在天体很远（屏幕上是小点）时显示；靠近后收起避免淹没表面
@@ -632,8 +642,8 @@ export class SolarScene {
 
     // 星空球跟随相机（视差无穷远），并按远平面动态缩放：
     // 近地模式下星空落在远平面内可见天空；远景模式下星空位于所有可见天体之后，避免叠加遮挡
-    this.stars.position.copy(cameraPos);
-    const starR = Math.max(1e7, this.camera.far * 0.82);
+    this.stars.position.copy(this.sceneShift || cameraPos);
+    const starR = this.camera.far * 0.82;
     this.stars.scale.setScalar(starR / 1e12);
   }
 

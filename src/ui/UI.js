@@ -2,6 +2,7 @@
 import { ALL_BODIES, MOONS } from '../data/bodies.js';
 import { CITIES, FEATURE_LABELS } from '../data/coastlines.js';
 import { dateFromJD } from '../core/astro.js';
+import { MIN_JD, MAX_JD } from '../core/viewState.js';
 import { LAYERS, LAYER_GROUPS } from '../data/layers.js';
 
 const el = (id) => document.getElementById(id);
@@ -240,6 +241,12 @@ export class UI {
       <div id="probe-pin" aria-hidden="true"></div>
       <div id="surface-probe"></div>
       <div id="toast" role="status" aria-live="polite"></div>
+      <dialog id="copy-dialog" class="glass" aria-label="手动复制">
+        <form method="dialog">
+          <div class="hp-head"><b>请手动复制</b><button class="ic-close" aria-label="关闭">${ICONS.close}</button></div>
+          <textarea id="copy-value" readonly aria-label="需要复制的文本"></textarea>
+        </form>
+      </dialog>
     `;
 
     // 「现在」按钮
@@ -377,21 +384,7 @@ export class UI {
     probe.title = '点击复制坐标';
     const copyProbe = () => {
       if (!this._probeInfo) return;
-      const txt = this._probeInfo.text;
-      const done = () => this.toast('已复制：' + txt);
-      const fallback = () => {
-        try {
-          const ta = document.createElement('textarea');
-          ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
-          document.body.appendChild(ta); ta.select();
-          const ok = document.execCommand('copy');
-          ta.remove();
-          return ok;
-        } catch { return false; }
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(txt).then(done, () => { if (fallback()) done(); });
-      } else if (fallback()) done();
+      this.copyText(this._probeInfo.text, '已复制探针读数');
     };
     probe.addEventListener('click', copyProbe);
     probe.addEventListener('keydown', (e) => {
@@ -412,6 +405,7 @@ export class UI {
     q.oninput = () => this.showSuggest(q.value.trim());
     q.onfocus = () => this.showSuggest(q.value.trim());
     q.onkeydown = (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         if (!this.suggestHits.length) return;
@@ -419,9 +413,11 @@ export class UI {
         this.suggestIndex = (this.suggestIndex + dir + this.suggestHits.length) % this.suggestHits.length;
         this.renderSuggestActive();
       } else if (e.key === 'Enter') {
+        e.preventDefault();
         const item = this.suggestHits[this.suggestIndex] || this.suggestHits[0];
         if (item) this.pick(item);
       } else if (e.key === 'Escape') {
+        e.preventDefault();
         el('suggest').classList.remove('open');
         q.setAttribute('aria-expanded', 'false');
         this.suggestIndex = -1;
@@ -445,12 +441,29 @@ export class UI {
 
     // 全局快捷键：/ 搜索，L 图层，? 帮助
     window.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || el('copy-dialog').open) return;
       const tag = e.target && e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === '/') { e.preventDefault(); q.focus(); q.select(); }
       else if (e.key === '?' || e.key === 'F1') { e.preventDefault(); this.toggleHelp(); }
       else if (e.key.toLowerCase() === 'l') { e.preventDefault(); if (panel.classList.contains('open')) this.closePanel(); else this.openPanel(); }
     });
+  }
+
+  async copyText(value, message) {
+    try {
+      await navigator.clipboard.writeText(value);
+      this.toast(message);
+    } catch {
+      const dialog = el('copy-dialog');
+      const output = el('copy-value');
+      output.value = value;
+      if (!dialog.open) dialog.showModal();
+      output.select();
+      try {
+        if (document.execCommand('copy')) { dialog.close(); this.toast(message); }
+      } catch { /* 保持选中，供用户长按或按 Ctrl+C */ }
+    }
   }
 
   // ---------- 浮层面板 ----------
@@ -604,13 +617,14 @@ export class UI {
 
   // ---------- 时间 ----------
   setTime(jd) {
+    if (this._lastJD === jd) return;
     this._lastJD = jd;
     const d = dateFromJD(jd);
     const pad = (n) => String(n).padStart(2, '0');
     const txt = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}  ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
     if (txt !== this._timeTxt) { this._timeTxt = txt; el('tl-date').textContent = txt; }
     if (!this.scrubbing) {
-      const val = Math.round(Math.max(0, Math.min(1, (jd - 2451545.0) / 36525)) * 1000);
+      const val = Math.round(Math.max(0, Math.min(1, (jd - MIN_JD) / (MAX_JD - MIN_JD))) * 1000);
       if (val !== this._rangeVal) { this._rangeVal = val; el('time-range').value = val; }
     }
   }
@@ -622,7 +636,7 @@ export class UI {
     btn.classList.toggle('playing', on);
     btn.setAttribute('aria-label', on ? '暂停时间' : '播放时间');
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    el('tl-speed-label').textContent = on ? this.speedLabel || '播放中' : '已暂停';
+    this.updateSpeedLabel();
   }
 
   setSpeedActive(s) {
@@ -635,7 +649,13 @@ export class UI {
     if (sel && sel.value !== String(s)) sel.value = String(s);
     const b = el('speed').querySelector(`button[data-s="${s}"]`);
     this.speedLabel = b ? b.textContent : '';
-    if (this.playing) el('tl-speed-label').textContent = this.speedLabel;
+    this.updateSpeedLabel();
+  }
+
+  updateSpeedLabel() {
+    el('tl-speed-label').textContent = this.playing
+      ? (this.reverse ? '倒放 · ' : '') + (this.speedLabel || '播放中')
+      : this.reverse ? '暂停 · 倒放' : '已暂停';
   }
 
   // ---------- 时间跳转弹层 / 倒放 / 信息卡展开 ----------
@@ -669,6 +689,7 @@ export class UI {
 
   setReverse(on) {
     this.reverse = !!on;
+    this.updateSpeedLabel();
     const b = el('tl-rev');
     if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
