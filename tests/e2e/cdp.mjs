@@ -1,6 +1,6 @@
 // SkySpan E2E：Chrome DevTools Protocol 场景执行器（Node 22+ 内置 WebSocket / fetch）
-// 场景 JSON：{ name, url, width, height, wait, steps:[...] }
-// 步骤：eval / check / shot / sleep / key / text / click / dblclick / move / down / up / wheel
+// 场景 JSON：{ name, url, width, height, mobile, steps:[...] }
+// 步骤：eval / check / wait / settle / shot / key / text / click / dblclick / tap / touch / move / down / up / wheel / reload / resize / download
 //   check: { type:'check', label, expr, expect }  expect 支持原始值深比较，或 { approx, tol } / { min } / { max } / { includes } / { gte } / { lte } / { truthy } / { length }
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,20 +44,27 @@ export async function runScenario(scenario, { port = 9222, base = 'http://127.0.
     console.log(`${ok ? '  ok  ' : '  FAIL'}  ${label}${detail ? '  ' + detail : ''}`);
   };
 
-  const resp = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' });
-  if (!resp.ok) throw new Error(`无法创建调试目标（CDP ${port}）：HTTP ${resp.status}`);
-  const target = await resp.json();
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  const resp = await fetch(`http://127.0.0.1:${port}/json/version`);
+  if (!resp.ok) throw new Error('读取浏览器调试信息失败，HTTP ' + resp.status);
+  const ws = new WebSocket((await resp.json()).webSocketDebuggerUrl);
+  const downloads = new Map();
+  let context, sessionId;
   let id = 0;
   const pending = new Map();
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
+      const { resolve, reject, timer } = pending.get(msg.id);
+      clearTimeout(timer);
       pending.delete(msg.id);
       msg.error ? reject(new Error(JSON.stringify(msg.error))) : resolve(msg.result);
     } else if (msg.method) {
-      if (msg.method === 'Runtime.exceptionThrown') {
+      if (msg.method === 'Browser.downloadWillBegin') {
+        downloads.set(msg.params.guid, { file:msg.params.suggestedFilename });
+      } else if (msg.method === 'Browser.downloadProgress') {
+        const download = downloads.get(msg.params.guid);
+        if (download) download.complete = msg.params.state === 'completed';
+      } else if (msg.method === 'Runtime.exceptionThrown') {
         events.push({ type: 'exception', text: msg.params.exceptionDetails?.exception?.description || msg.params.exceptionDetails?.text });
       } else if (msg.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(msg.params.type)) {
         events.push({ type: 'console.' + msg.params.type, text: msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ') });
@@ -65,8 +72,22 @@ export async function runScenario(scenario, { port = 9222, base = 'http://127.0.
     }
   };
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  ws.onclose = () => {
+    for (const { reject, timer } of pending.values()) {
+      clearTimeout(timer);
+      reject(new Error('浏览器调试连接关闭'));
+    }
+    pending.clear();
+  };
   const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const mid = ++id; pending.set(mid, { resolve, reject }); ws.send(JSON.stringify({ id: mid, method, params }));
+    const mid = ++id;
+    const timer = setTimeout(() => {
+      pending.delete(mid);
+      reject(new Error('CDP 超时 ' + method));
+    }, 45000);
+    pending.set(mid, { resolve, reject, timer });
+    const channel = /^(Browser|Target)\./.test(method) ? undefined : sessionId;
+    ws.send(JSON.stringify({ id: mid, method, params, sessionId:channel }));
   });
 
   const evaluate = async (expr) => {
@@ -74,6 +95,41 @@ export async function runScenario(scenario, { port = 9222, base = 'http://127.0.
     if (r.exceptionDetails) throw new Error('页面表达式异常：' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
     return r.result?.value;
   };
+
+  async function until(read, label, timeout = 30000) {
+    const end = Date.now() + timeout;
+    do {
+      try {
+        const value = await read();
+        if (value) return value;
+      } catch (e) {
+        if (!/context was destroyed|Cannot find context|Inspected target navigated/.test(e.message)) throw e;
+      }
+      await sleep(60);
+    } while (Date.now() < end);
+    throw new Error('等待超时 ' + label);
+  }
+  const settle = () => until(() => evaluate(`(() => {
+    const a = window.__solarApp;
+    if (!a || window.__leaving || !document.querySelector('#boot.done')) return false;
+    if (a.camTrace || a.cam.distTarget != null || a.surf.trace || a.surf.zoomTarget != null ||
+        a.earthBlend !== a.surfBlend || a._pendingCity) return false;
+    if (a.surfBlend && (a.detail._dirty || a.detail.busyState ||
+        (a.earth.patchEnabled && a.earth._elevMeta?.q !== 1))) return false;
+    return a.playing || a._nextIdleFrame > 0;
+  })()`), '场景就绪', 60000);
+
+  // 坐标从实际可点击区域取得。遮挡、收起或溢出时不能用 DOM.click 绕过。
+  async function point(selector) {
+    return until(() => evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el || el.disabled || !el.getClientRects().length || el.closest('[inert]')) return false;
+      el.scrollIntoView({behavior:'instant',block:'nearest',inline:'nearest'});
+      const r = el.getBoundingClientRect();
+      const x = Math.round(r.left + r.width/2), y = Math.round(r.top + r.height/2);
+      return el.contains(document.elementFromPoint(x,y)) && {x,y};
+    })()`),selector,6000);
+  }
 
   const BTN = { left: 1, right: 2, middle: 4 };
   const mouse = { x: 0, y: 0, buttons: 0 };
@@ -83,17 +139,29 @@ export async function runScenario(scenario, { port = 9222, base = 'http://127.0.
   };
 
   try {
+    // 独立无痕上下文，复用调试端口时也不清空用户的存储或关闭已有标签。
+    const { browserContextId } = await send('Target.createBrowserContext', { disposeOnDetach:true });
+    context = browserContextId;
+    const { targetId } = await send('Target.createTarget',{ url:'about:blank', browserContextId });
+    sessionId = (await send('Target.attachToTarget',{ targetId, flatten:true })).sessionId;
+    if (outDir) await send('Browser.setDownloadBehavior',{
+      behavior:'allow', browserContextId, downloadPath:outDir, eventsEnabled:true
+    });
     await send('Page.enable');
     await send('Runtime.enable');
     try { await send('Emulation.setFocusEmulationEnabled', { enabled: true }); } catch { /* 部分版本无 */ }
     try { await send('Page.setWebLifecycleState', { state: 'active' }); } catch { /* 可选 */ }
-    const W = scenario.width || 1440, H = scenario.height || 900;
-    await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-    try { await send('Page.bringToFront'); } catch { /* 可选 */ }
-    // 场景间隔离：清掉上一场景可能写入的 localStorage（如信息卡展开状态 / 图层偏好）
-    try { await send('Storage.clearDataForOrigin', { origin: new URL(url).origin, storageTypes: 'local_storage' }); } catch { /* 可选 */ }
+    let W = scenario.width || 1440, H = scenario.height || 900;
+    const mobile = !!scenario.mobile;
+    await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile });
+    if (mobile) await send('Emulation.setTouchEmulationEnabled',{ enabled:true, maxTouchPoints:5 });
+    await send('Page.bringToFront');
+    // 分享验证记录写入值，不改动本机剪贴板。
+    await send('Page.addScriptToEvaluateOnNewDocument',{ source:
+      "Object.defineProperty(navigator,'clipboard',{value:{writeText:async s=>{window.__copied=s}}})"
+    });
     await send('Page.navigate', { url });
-    await sleep(scenario.wait ?? 12000);
+    await settle();
 
     for (const st of scenario.steps || []) {
       try {
@@ -104,9 +172,30 @@ export async function runScenario(scenario, { port = 9222, base = 'http://127.0.
         } else if (st.type === 'check') {
           const v = await evaluate(st.expr);
           record(matchExpect(v, st.expect), st.label, `${JSON.stringify(v)}${st.note ? '  (' + st.note + ')' : ''}`);
-        } else if (st.type === 'sleep') {
-          await sleep(st.ms);
+        } else if (st.type === 'wait') {
+          await until(() => evaluate(st.expr), st.label || st.expr, st.timeout);
+        } else if (st.type === 'settle') {
+          await settle();
+        } else if (st.type === 'resize') {
+          W = st.width;
+          H = st.height;
+          await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile });
+          await until(() => evaluate(`innerWidth===${W} && innerHeight===${H}`), '视口方向切换');
+          await settle();
+        } else if (st.type === 'reload') {
+          await evaluate('window.__leaving=true');
+          await send('Page.reload');
+          await settle();
+        } else if (st.type === 'download') {
+          const file = await until(() => Array.from(downloads.values()).find(d => d.complete && d.file.endsWith('.png')), '下载 PNG');
+          const bytes = fs.readFileSync(path.join(outDir,path.basename(file.file)));
+          const size = [bytes.readUInt32BE(16),bytes.readUInt32BE(20)];
+          record(bytes.toString('ascii',1,4)==='PNG' && size[0]>=W && size[1]>=H, st.label, size.join('×'));
         } else if (st.type === 'shot') {
+          // 等当前界面的入场和淡出过渡完成，不阻塞在地标脉冲之类的循环动画上。
+          await evaluate(`Promise.allSettled(document.getAnimations()
+            .filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime))
+            .map(a => a.finished)).then(() => true)`);
           const r = await send('Page.captureScreenshot', { format: 'png' });
           const file = outDir ? path.join(outDir, st.path) : st.path;
           fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
@@ -128,19 +217,26 @@ export async function runScenario(scenario, { port = 9222, base = 'http://127.0.
         } else if (st.type === 'wheel') {
           // 若未给 x/y，则落在视口中心（画布上）
           await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: st.x ?? Math.round(W / 2), y: st.y ?? Math.round(H / 2), deltaX: st.dx || 0, deltaY: st.dy || 0, modifiers: st.mods || 0 });
+        } else if (st.type === 'touch' || st.type === 'tap') {
+          const frames = st.type === 'tap' ? [[st.selector ? await point(st.selector) : {x:st.x,y:st.y}]] : st.frames;
+          for (const [i,frame] of frames.entries()) {
+            const touchPoints = frame.map((pt,id) => ({id,x:pt.x ?? pt[0],y:pt.y ?? pt[1]}));
+            await send('Input.dispatchTouchEvent',{ type:i ? 'touchMove':'touchStart',touchPoints });
+            if (frames.length > 1) await sleep(20);
+          }
+          await send('Input.dispatchTouchEvent',{ type:'touchEnd', touchPoints:[] });
         } else if (st.type === 'click' || st.type === 'dblclick') {
           const n = st.type === 'dblclick' ? 2 : 1;
-          const x = st.x ?? mouse.x, y = st.y ?? mouse.y;
+          const {x,y} = st.selector ? await point(st.selector) : { x:st.x ?? mouse.x, y:st.y ?? mouse.y };
           await move(x, y, st.mods ? { modifiers: st.mods } : {});
           for (let c = 1; c <= n; c++) {
             await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: st.button || 'left', buttons: BTN[st.button || 'left'], clickCount: c, modifiers: st.mods || 0 });
             await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: st.button || 'left', buttons: 0, clickCount: c, modifiers: st.mods || 0 });
           }
         } else if (st.type === 'key') {
-          const k = st.key;
           const base = { key: st.key, code: st.code || ('Key' + st.key.toUpperCase()), windowsVirtualKeyCode: st.vk || st.key.toUpperCase().charCodeAt(0), nativeVirtualKeyCode: st.vk || st.key.toUpperCase().charCodeAt(0), modifiers: st.mods || 0 };
-          await send('Input.dispatchKeyEvent', { type: st.text ? 'keyDown' : 'rawKeyDown', ...base, text: st.text });
-          await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+          if (st.phase !== 'up') await send('Input.dispatchKeyEvent', { type: st.text ? 'keyDown' : 'rawKeyDown', ...base, text: st.text });
+          if (st.phase !== 'down') await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
         } else if (st.type === 'text') {
           await send('Input.insertText', { text: st.text });
         } else {
@@ -148,16 +244,17 @@ export async function runScenario(scenario, { port = 9222, base = 'http://127.0.
         }
       } catch (e) {
         record(false, st.label || st.type, '步骤异常：' + e.message);
+        break;
       }
     }
   } finally {
-    ws.close();
-    try { await fetch(`http://127.0.0.1:${port}/json/close/${target.id}`); } catch { /* 忽略 */ }
+    try { if (context) await send('Target.disposeBrowserContext',{ browserContextId:context }); }
+    finally { ws.close(); }
   }
 
   // 页面异常 / 控制台 error / warning 一律判失败（three.js 着色器编译错误以 console.error 输出）
   if (events.length) {
-    failed += events.length;
+    failed++;
     for (const ev of events) console.log(`  FAIL  [${ev.type}] ${String(ev.text).slice(0, 300)}`);
   } else {
     console.log('  ok    [events] 无页面异常 / 控制台错误');
