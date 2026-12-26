@@ -24,6 +24,17 @@ test('decodeElevBytes: zigzag-delta varint 解码与 5 m 量化', () => {
   assert.deepEqual(Array.from(g.subarray(0, 6)), [0, 15, 5, 55, 0, 0]);
 });
 
+test('decodeElevBytes: 中途截断、异常编码或多余数据不会变成貌似有效的地形', () => {
+  const sample = fs.readFileSync(path.join(ROOT, 'public/data/elevation.bin'));
+  assert.throws(() => decodeElevBytes(sample.subarray(0, -1)), /不完整|编码无效/);
+  const bytes = new Uint8Array(ELEV_W * ELEV_H + 1);
+  assert.throws(() => decodeElevBytes(bytes), /多余/);
+  bytes.set([0x80,0x80]);
+  assert.throws(() => decodeElevBytes(bytes), /编码无效/);
+  bytes.set([0xfe,0x7f]);
+  assert.throws(() => decodeElevBytes(bytes), /范围/);
+});
+
 test('decodeElevBytes: 真实 public/data/elevation.bin 可完整解码且范围合法', () => {
   const buf = fs.readFileSync(path.join(ROOT, 'public/data/elevation.bin'));
   const grid = decodeElevBytes(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
