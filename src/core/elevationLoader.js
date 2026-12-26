@@ -1,14 +1,29 @@
 // 高程数据异步加载：fetch 独立二进制 → Worker 解码（失败回退主线程）→ 注入 terrain 格网
 import { ELEV_DATA_URL, decodeElevBytes } from '../data/elevation.js';
 import { setElevGrid, hasElevGrid } from './terrain.js';
+import { createElevationWorker } from './workers.js';
 
 let _loading = null;
+
+async function readBytes() {
+  const embedded = document.getElementById('elevation-data');
+  if (embedded) {
+    const base64 = embedded.textContent.trim();
+    const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(base64)
+      : Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    embedded.remove();
+    return bytes.buffer;
+  }
+  const res = await fetch(new URL(ELEV_DATA_URL, document.baseURI));
+  if (!res.ok) throw new Error(`高程数据加载失败（HTTP ${res.status}）`);
+  return res.arrayBuffer();
+}
 
 function decodeInWorker(buf) {
   return new Promise((resolve, reject) => {
     let w;
     try {
-      w = new Worker(new URL('./elevationWorker.js', import.meta.url), { type: 'module' });
+      w = createElevationWorker();
     } catch (e) { reject(e); return; }
     const timer = setTimeout(() => { try { w.terminate(); } catch {} reject(new Error('worker timeout')); }, 20000);
     w.onmessage = (e) => {
@@ -36,10 +51,7 @@ export function loadElevation() {
   if (hasElevGrid()) return Promise.resolve(null);
   if (_loading) return _loading;
   _loading = (async () => {
-    const url = new URL(ELEV_DATA_URL, document.baseURI).href;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`高程数据加载失败（HTTP ${res.status}）`);
-    const buf = await res.arrayBuffer();
+    const buf = await readBytes();
     let grid = null;
     if (typeof Worker !== 'undefined') {
       try { grid = await decodeInWorker(buf); } catch { /* 回退主线程 */ }

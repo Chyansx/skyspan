@@ -1,5 +1,6 @@
 node_modules/
 dist/
+portable/
 .workbuddy/
 .DS_Store
 *.log

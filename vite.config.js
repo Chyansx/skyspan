@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { notices } from './scripts/notices.mjs';
 
 // 站点使用相对路径，可以放在根目录或任一子目录。按产物实际内容生成版本与完整性清单。
 export function writeServiceWorker(directory) {
@@ -9,7 +10,7 @@ export function writeServiceWorker(directory) {
   const template = fs.readFileSync(swPath, 'utf8');
   const files = fs.readdirSync(directory, { recursive: true })
     .map(name => name.replaceAll('\\', '/'))
-    .filter(name => name !== 'sw.js' && /\.(?:html|webmanifest|svg|css|js|bin|png|ico)$/.test(name))
+    .filter(name => name !== 'sw.js' && /\.(?:html|webmanifest|svg|css|js|bin|png|ico|txt)$/.test(name))
     .sort();
   const entries = files.map(name => {
     const data = fs.readFileSync(path.join(directory, name));
@@ -29,7 +30,10 @@ export default defineConfig({
   plugins: [{
     name: 'skyspan-offline',
     apply: 'build',
-    writeBundle({ dir }) { writeServiceWorker(dir); }
+    writeBundle({ dir }) {
+      fs.writeFileSync(path.join(dir, 'NOTICE.txt'), notices());
+      writeServiceWorker(dir);
+    }
   }],
   build: {
     target: 'es2022',

@@ -4,6 +4,8 @@
 // 多边形掩膜用扫描线光栅化（raster.js），避免 Canvas2D 大面积 evenodd 填充在软件光栅化下的秒级开销。
 import { getLandPolygons, getLakePolygons, getRivers, decodeNightCities, getIcePolygons, getUrbanPolygons, getRoads } from '../data/coastlines.js';
 
+import { createPatchWorker } from '../core/workers.js';
+
 /** 多边形包围盒（按对象缓存，避免每帧重复扫描顶点） */
 function polyBBox(poly) {
   if (poly._bb) return poly._bb;
@@ -482,7 +484,7 @@ export class EarthMap {
     if (!this._workerBroken && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof ImageBitmap !== 'undefined') {
       try {
         if (!this._worker) {
-          const w = this._worker = new Worker(new URL('./patchWorker.js', import.meta.url), { type: 'module' });
+          const w = this._worker = createPatchWorker();
           w.onerror = w.onmessageerror = () => this.workerFailed();
           w.onmessage = ({ data }) => {
             const current = this._wjob;
