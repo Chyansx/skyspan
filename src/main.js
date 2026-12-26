@@ -1,6 +1,7 @@
 import './ui/style.css';
 import './ui/mobile.css';
 import { loadElevation } from './core/elevationLoader.js';
+import { setupPWA } from './ui/offline.js';
 
 const boot = document.getElementById('boot');
 const status = document.getElementById('boot-status');
@@ -67,7 +68,7 @@ async function start() {
     });
     if (context.isContextLost()) lost();
     else reveal();
-    setupPWA();
+    setupPWA(app);
   } catch (error) {
     console.error('[SkySpan]', error);
     showError(failure);
@@ -75,55 +76,3 @@ async function start() {
 }
 
 start();
-
-// PWA：注册 Service Worker，发现新版本时提示「立即刷新」
-function setupPWA() {
-  const offline = document.getElementById('offline-state');
-  if (location.protocol === 'file:') { offline.textContent = '单文件版，所需数据已内置。'; return; }
-  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) {
-    offline.textContent = '仅在支持离线存储的正式站点可用。';
-    return;
-  }
-  const showUpdate = (reg) => {
-    let bar = document.getElementById('update-bar');
-    if (!bar) {
-      bar = document.createElement('button');
-      bar.id = 'update-bar';
-      bar.type = 'button';
-      bar.textContent = '发现新版本 · 立即刷新';
-      document.getElementById('app').appendChild(bar);
-      let reloading = false;
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (reloading) return;
-        reloading = true;
-        location.reload();
-      });
-      bar.addEventListener('click', () => {
-        const w = reg.waiting || reg.installing;
-        if (w) w.postMessage({ type: 'SKIP_WAITING' });
-        else location.reload();
-      });
-    }
-    bar.classList.add('show');
-  };
-  let lastCheck = Date.now();
-  void (async () => {
-    try {
-      const reg = await navigator.serviceWorker.register(new URL('./sw.js', document.baseURI));
-      if (reg.waiting) showUpdate(reg);
-      reg.addEventListener('updatefound', () => {
-        const nw = reg.installing;
-        if (!nw) return;
-        nw.addEventListener('statechange', () => {
-          if (nw.state === 'installed' && navigator.serviceWorker.controller) showUpdate(reg);
-        });
-      });
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && Date.now() - lastCheck > 1800000) {
-          lastCheck = Date.now();
-          reg.update().catch(() => {});
-        }
-      });
-    } catch { /* 注册失败不影响主功能 */ }
-  })();
-}

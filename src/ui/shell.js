@@ -150,6 +150,7 @@ export function shell(helpRows) {
         <section class="install-info">
           <b>${ICONS.download}离线使用</b>
           <p id="offline-state" role="status">正在检查离线缓存…</p>
+          <button type="button" id="offline-action" hidden></button>
           <button type="button" id="install" hidden>安装 SkySpan</button>
         </section>
         <h3 class="section-title">操作与快捷键</h3>

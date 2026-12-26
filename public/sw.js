@@ -1,64 +1,68 @@
-// Service Worker：离线可用 + 版本化缓存 + 新版本提示（构建时由 vite 插件注入版本号与预缓存清单）
-// 导航请求网络优先（发版后立即拿到新壳）；静态资源缓存优先 + 后台刷新（stale-while-revalidate）
-const HASH = '__BUILD_HASH__';
-const CACHE = `skyspan-${HASH}`;
-// 构建时替换为完整产物清单（含 data/elevation.bin 与各 chunk），首次安装后台预缓存以支持离线
-const PRECACHE = ['__PRECACHE_LIST__'];
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg'];
+// 构建时注入站点文件及完整性摘要。新版本整批缓存成功后才允许替换当前版本。
+const VERSION = '__BUILD_HASH__';
+const FILES = ['__PRECACHE_LIST__'];
+const SCOPE = self.registration.scope;
+const PREFIX = 'skyspan:' + SCOPE + ':';
+const CACHE = PREFIX + VERSION;
+const INDEX = new URL('index.html', SCOPE).href;
+const urls = new Set(FILES.map(([path]) => new URL(path, SCOPE).href));
 
-self.addEventListener('install', (e) => {
-  e.waitUntil((async () => {
-    const c = await caches.open(CACHE);
-    const isTpl = PRECACHE.length === 1 && PRECACHE[0] === '__PRECACHE_LIST__';
-    const list = [...new Set([...SHELL, ...(isTpl ? [] : PRECACHE)])];
-    await Promise.all(list.map((u) => c.add(u).catch(() => {})));
-    await self.skipWaiting();
-  })());
+async function saveFiles() {
+  const cache = await caches.open(CACHE);
+  const requests = FILES.map(([path, integrity]) =>
+    new Request(new URL(path, SCOPE), { integrity, cache: 'reload', mode: 'same-origin' }));
+  // addAll 原子提交。404、意外的 HTML 回退、发布中途文件不一致都会阻止安装。
+  await cache.addAll(requests);
+}
+
+self.addEventListener('install', event => {
+  event.waitUntil(saveFiles().catch(async error => {
+    await caches.delete(CACHE);
+    throw error;
+  }));
 });
 
-self.addEventListener('activate', (e) => {
-  e.waitUntil((async () => {
-    const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k !== CACHE && (k.startsWith('skyspan-') || k === 'skyspan-v2')).map((k) => caches.delete(k)));
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const old = (await caches.keys()).filter(key => key.startsWith(PREFIX) && key !== CACHE);
+    await Promise.all(old.map(key => caches.delete(key)));
     await self.clients.claim();
   })());
 });
 
-// 页面点击「立即刷新」后：立即接管并让页面 reload
-self.addEventListener('message', (e) => {
-  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
-});
-
-function cachePut(request, response) {
-  if (response && response.ok && response.type === 'basic') {
-    const copy = response.clone();
-    caches.open(CACHE).then((c) => c.put(request, copy)).catch(() => {});
-  }
-  return response;
-}
-
-self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
-  const url = new URL(e.request.url);
-  if (url.origin !== location.origin) return;
-
-  // 页面导航：网络优先，离线回退缓存
-  if (e.request.mode === 'navigate') {
-    e.respondWith(
-      fetch(e.request)
-        .then((res) => cachePut(e.request, res))
-        .catch(() => caches.match(e.request).then((r) => r || caches.match('./index.html') || caches.match('./')))
-    );
+self.addEventListener('message', event => {
+  if (event.data?.type === 'APPLY_UPDATE') event.waitUntil(self.skipWaiting());
+  if (!event.ports[0]) return;
+  if (event.data?.type === 'RESTORE') {
+    event.waitUntil(saveFiles().then(
+      () => event.ports[0].postMessage({ ready: true }),
+      () => event.ports[0].postMessage({ ready: false })
+    ));
     return;
   }
+  if (event.data?.type !== 'OFFLINE_STATUS') return;
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    const stored = new Set((await cache.keys()).map(request => request.url));
+    event.ports[0].postMessage({ ready: [...urls].every(url => stored.has(url)) });
+  })());
+});
 
-  // 静态资源：缓存优先 + 后台更新
-  e.respondWith(
-    caches.match(e.request).then((cached) => {
-      const network = fetch(e.request)
-        .then((res) => cachePut(e.request, res))
-        .catch(() => cached);
-      return cached || network;
-    })
-  );
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  let key = url.href;
+  if (request.mode === 'navigate') {
+    url.search = '';
+    url.hash = '';
+    if (url.href !== SCOPE && url.href !== INDEX) return;
+    key = INDEX;
+  }
+  if (!urls.has(key)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    return (await cache.match(key)) || fetch(request);
+  })());
 });
