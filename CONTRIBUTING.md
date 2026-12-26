@@ -2,9 +2,9 @@
 
 ## 开发环境搭建
 
-1. Node.js >= 20
+1. 开发与浏览器测试推荐 Node.js 22 或更高版本，与 Pages 构建环境一致。
 2. `git clone https://github.com/ntars/skyspan.git`
-3. `cd skyspan && npm install`
+3. `cd skyspan`，然后运行 `npm ci`
 4. `npm run dev` → http://localhost:5173
 
 ## 分支模型
@@ -15,7 +15,7 @@
 
 ## 提交规范
 
-Conventional Commits：
+使用 Conventional Commits 格式。
 
 ```
 feat: 新增冥王星卫星轨迹显示
@@ -23,6 +23,12 @@ fix: 修正土星环倾角计算
 docs: 补充 DE440 加载说明
 perf: 优化小行星带渲染批次
 ```
+
+## 本地验证
+
+独立计算模块可以单独验证，例如 `node --test tests/unit/surface.test.mjs`。涉及界面时可用 `E2E_BASE` 指定当前开发预览地址，再按场景名筛选，如 `npm run test:e2e -- mobile`。
+
+提交整体改动前运行 `npm test`、`npm run build` 和 `npm run test:e2e -- --reuse-build`。修改渲染、计算线程或资源路径时，也要验证 `npm run build:portable` 的文件能在断网状态直接打开。详见[构建与部署](./docs/release.md)。
 
 ## PR 要求
 
@@ -38,4 +44,4 @@ perf: 优化小行星带渲染批次
 
 ## Issue 模板
 
-建议包含：环境（浏览器/系统/显卡）、复现步骤、预期与实际表现、截图（如需）。
+请说明浏览器、系统和显卡，附上复现步骤、预期与实际表现。涉及特定视角时，附上分享码或截图。

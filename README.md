@@ -1,378 +1,60 @@
-![SkySpan Logo](./public/icons/icon.svg)
-
-**English** | [简体中文](./README.zh-CN.md)
-
 # SkySpan
 
-[![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE) [![zero-asset](https://img.shields.io/badge/assets-zero-green?style=flat-square)](./THIRD-PARTY.md) [![website](https://img.shields.io/badge/website-ntars.github.io%2Fskyspan-3b82f6?style=flat-square)](https://ntars.github.io/skyspan/)
+English · [简体中文](./README.zh-CN.md)
 
-**Live demo**: https://ntars.github.io/skyspan/ (UI currently in Simplified Chinese)
+SkySpan is a browser-based 3D solar system explorer. It opens on the sunlit side of Earth with the clock paused at the current time. Drag to find the night side, zoom out to see the planetary orbits, or search for a location on Earth.
 
-**Repository Description**: Code-only solar-system visualization testing AI coding: 130 AU overview to Earth surface, zero assets, offline-ready. | 以真实天体数据检验 AI 代码能力的太阳系可视化工程——零素材、全代码，从 130 AU 全景连续缩放到地球球面地表，可离线运行。
+The atlas includes the Sun, eight planets, 23 moons, five dwarf planets, three asteroids and three comets. The interface is in Simplified Chinese. Search also recognizes English names for bodies and places.
 
-**Topics**: `skyspan` `solar-system` `threejs` `webgl` `pwa` `procedural` `vector` `astronomy` `visualization` `zero-asset` `offline` `jpl` `de440` `kepler` `canvas2d` `es-modules` `mit-license` `open-source` `code-generated` `ai-code-evaluation`
+## A few things to try
 
-A solar-system visualization built to test AI coding capability: constrained by real orbital and geographic data and zero external assets, it zooms continuously from a full 130 AU overview down to Earth's surface, with real geography and elevation data shipped locally and every body surface generated at runtime by procedural GLSL shaders. **This is not an astronomy lookup tool** — it offers no object lookup, observation planning, star-chart search or educational Q&A, and is not a reference for teaching or research.
+Open 全部 → 选景 for 14 views framed around a feature and the light falling on it. Search also finds `Great Red Spot`, `First quarter` and `Herschel`. A preset pauses the clock at its displayed UTC time. Select 现在 to return to the present.
 
-[Install](#install) · [Quick Start](#quick-start) · [Features](#key-features) · [Known Issues & Limitations](#known-issues--limitations) · [Roadmap](#roadmap) · [Related Files](#related-files) · [Contributing](#contributing)
+- **Watch the Moon wax.** Choose 月球 (Moon), open 资料 (Details), and select 跟随地球 (Follow Earth). Set the UTC clock to `2024-04-15 19:13` and play at one day per second. The Moon moves from first quarter toward full. Drag to leave tracking and see the far side.
+- **Look along Saturn’s rings.** Select 土星 (Saturn) and drag vertically. Look for the dark division in the rings and their shadow on the planet. 查看卫星 opens its moons.
+- **Explore the Himalayas.** Search for `Himalayas`. Shift-drag or slide two fingers to tilt the view. Tap to pin an elevation estimate, then tap the reading to copy it.
+- **Find Beijing at night.** Search for `Beijing`, jump to `2026-12-24 16:00` UTC, and toggle 昼夜 (Day and night) to compare the relief and the simulated lights.
 
-## Overview
+Swipe the bottom strip on a phone. Tap the body name to reveal its details. On a large screen the small orbit diagram opens the corresponding region of the solar system.
 
-Most solar system visualizations rely on large textures and 3D models, which are heavy and hard to run offline. This project does the opposite: **every visual element — starfield, planet surfaces, solar plasma, Earth map — is generated at runtime by code**. Apart from one application icon, `public/icons/icon.svg`, the repository contains no bitmaps, textures, fonts or model files. Only numerical data ships with the app: orbital elements, a bright-star catalogue, Natural Earth 1:10m coastlines and daily UT1−UTC from IERS EOP 20 C04 embedded as JS constants, plus a 0.1°×0.1° global elevation grid resampled from Mapzen/AWS Terrain Tiles v1.1 (polar caps filled from ETOPO1) as a compact binary file (`public/data/elevation.bin`, zigzag-delta varint, decoded in a Web Worker) — data, not visual assets.
+| Action | Shortcut |
+| --- | --- |
+| Search by name or paste a shared view | `/` |
+| Solar system overview, focus, Earth surface | `R`, `F`, `C` |
+| Play or pause, jump to UTC date, return to now | Space, `J`, `T` |
+| Layers, saved views, share | `L`, `B`, `U` |
+| Hide the interface, export a clean PNG | `H`, `P` |
+| Help and offline status, close or go back | `?`, Esc |
 
-The core idea is "continuous scale, invariant dimension": camera distance in metres spans 13 orders of magnitude on a single scroll; near Earth, surface detail is drawn as a **spherical mesh patch plus an off-screen vector texture window** hugging the globe — **from a 130 AU overview all the way down to metre-scale surface, Earth always remains a sphere** and never unfolds into a flat 2D map.
+Saved views stay in the current browser. Sharing copies a URL on the web and a `SkySpan?` code in the portable edition. Paste either format into the search field. Automatic framing adapts to the receiving screen. Manual zoom keeps the chosen distance.
 
-**Project positioning (read first)**
+## Run locally
 
-- **What it is**: a project for testing AI coding capability. Constrained by real orbital data, real geographic data and zero external assets, it checks whether AI can produce runnable, quantitatively verifiable and reproducible code for a long-running, multi-module graphics project.
-- **What it is not**: an astronomy lookup tool. It offers no object lookup, observation planning, star-chart search or educational Q&A, and makes no accuracy claim for teaching or research.
-- **How it is tested**: real data is embedded as code constants and results can be checked quantitatively — build size, offline operation, zoom continuity and comparison against ephemeris worked examples each have a verification entry.
+Use a WebGL 2 browser and Node.js 22 or later for development.
 
-**Use cases**
-
-- Testing what AI-generated code can actually do in a long-running, cross-module graphics project (continuity, numerical accuracy, performance)
-- Front-end graphics learning: procedural shaders, cross-scale cameras, PWA offline caching
-
-**Not suitable for**
-
-- Astronomy lookup, observation queries, star-chart search or educational Q&A
-- Mapping that needs real satellite imagery or 1-metre geographic accuracy
-- Research that needs strict celestial-mechanics accuracy (orbit prediction, mission planning) — the built-in ephemeris is arcsecond-level and can optionally load JPL DE440
-- Cosmic-scale browsing (galaxies, clusters) — this project covers the solar system only
-
-### Strengths and Limits
-
-**Strengths**
-
-| Strength | Description | How verified |
-| --- | --- | --- |
-| Zero external assets | No image/texture/font/model files in the repo; everything is generated by code | Search the repository for common asset extensions: 0 files |
-| Real geography embedded | Natural Earth 1:10m coastlines, lakes, rivers, glaciers/ice shelves, urban areas and roads (~1.34 million points in total, 0.001°–0.002° precision); a 0.1°×0.1° global elevation/bathymetry grid (3600×1800, resampled from Mapzen/AWS Terrain Tiles v1.1 — SRTM/ASTER/ETOPO1/GEBCO — with polar caps from ETOPO1) and daily UT1−UTC from IERS EOP 20 C04 (1962–2026, 0.1 ms quantised) shipped as local data (JS constants + binary elevation grid decoded off the main thread) | Runs offline; coastlines, mountain ranges and roads match real geography |
-| High-precision ephemeris & Earth orientation | Planets via VSOP87, Moon via astronomy-engine (arcsecond-level); Earth orientation uses IAU 2006 precession + IAU 2000B nutation + IAU 2006 ERA sidereal time + UT1−UTC (<1 mas level); lunar rotation/libration via IAU WGCCRE 2015 (E1–E13 periodic terms); terminator, apparent solar time and subsolar point match the real instant | Compared with Meeus worked examples / JPL positions; orientation quaternion ↔ sidereal time / subsolar point chain self-consistent to <0.001″ |
-| Fully offline | PWA precache with a content-hashed cache version, update prompt and bundled data; no third-party runtime requests | Reload with the network disconnected |
-| Day/night fidelity | Every body has distinct lit and unlit looks: Earth shows sunlit oceans with glint and Fresnel rim against self-lit night cities, a three-band twilight transition (warm orange terminator → blue hour → deep navy) driven by the real subsolar point, and clouds shifting white → amber → blue-grey; surface mode recomputes the terminator continuously during playback | E2E compares subsolar point, declination and on-screen readouts at real UTC instants (Beijing 04:00Z day vs 16:00Z night); unit tests check subsolar point at solstice/equinox |
-| Shareable exact views | Share button / `U` copies a deep link carrying the UTC instant, layer flags and either the orbit camera (focus/dist/yaw/pitch) or the surface pose (lon/lat/zoom/tilt/heading); reopening restores the same frame | E2E: build share URL → reopen → same camera/time assertions |
-| Time navigation | Jump dialog (`J` or click the date) to any UTC datetime within 2000–2100, ±1 day stepping, reverse playback, six speed presets | Unit tests for JD/date rounding + E2E jump/range-check/step/reverse checks |
-| Continuous zoom across 13 orders of magnitude | From ~130 AU field of view down to the surface (sub-metre per pixel) on one scroll; near Earth the detail still follows the sphere, so Earth stays a globe | No scene-switch break during zoom; tilting near the ground shows the horizon arc and globe limb |
-| Optional metre-level ephemeris | Optionally load JPL DE440 for metre-level planet positions | Switch via `ephemeris.loadDE440()` |
-
-**Limits**
-
-| Limit | Impact | Workaround |
-| --- | --- | --- |
-| Elevation grid is 0.1° resolution (≈11 km spacing, 5 m quantisation) | Terrain finer than the grid (canyons, small islands, micro-relief) is approximated by multi-scale fractal detail and view-adaptive relief (up to 0.1 m per screen pixel / ~0.12 m per texel at max zoom); small-scale elevation readouts are grid bicubic + detail approximations | Load a 30 m-class global DEM (TB-scale, breaks the zero-asset / single-bundle constraint) |
-| Planet surfaces are procedural | Except Earth, surfaces do not correspond to real landforms | Load real imagery (breaks the zero-asset rule) |
-| Ephemeris is arcsecond-level | Not suitable for precise orbit determination | Load the DE440 binary ephemeris |
-| Near-surface texture window is capped at 2048×2048 | At large tilt and low altitude the window must cover the horizon, so detail is stretched (~1–2 km/texel) and looks soft; also sets the minimum rebuild threshold when the cap is reached | Raise the cap or use an asymmetric lon/lat window (more memory/upload cost) |
-
-## Key Features
-
-- **Continuous zoom**: scroll/pinch from the full solar system (~130 AU field of view) continuously down to Earth's surface across 13 orders of magnitude with no break
-- **Body focus**: click a body, its label, or search by name to fly the camera to it; supports satellites, dwarf planets, named asteroids and comets (Halley / Encke / 67P)
-- **Real starfield**: Yale BSC5 catalogue (9,096 real stars with J2000 RA/Dec, V magnitude and B-V colour index → colour temperature) + procedural faint stars + Milky Way band
-- **Time system**: timeline 2000–2100, six speed presets (real-time / 1 min / 1 hour / 1 day / 1 month / 1 year per second); planet positions are computed live for the selected date; planet rotation (Earth by IAU 2006/2000B true sidereal time with UT1−UTC) and axial tilt are visible; the date is a button that opens a UTC jump dialog (`J`) accepting any datetime in 2000–2100, with ±1 day stepping and reverse playback
-- **Share & deep links**: Share button or `U` copies the current frame as a URL — UTC instant, layer flags, orbit camera (`focus/dist/yaw/pitch`) or surface pose (`lon/lat/zoom/tilt/heading`); reopening restores the same scene, including the time of day
-- **Day and night are two different faces**: the globe renders sunlit ocean glint/Fresnel against a self-lit night side, a warm sunset band, blue hour and deep navy twilight; the surface view layers the same three-band twilight over real terrain with golden night roads/cities, and clouds shift from day white to sunset amber to dim blue-grey; the terminator is rebuilt continuously from the real subsolar point while time plays (also in reverse)
-- **Info card**: focusing any body shows physical data (semi-major axis, period, radius, mass, surface gravity, temperature, axial tilt, moon count) plus live heliocentric/geocentric distance; focusing the Moon shows the current phase
-- **Earth 3D texture**: a 4096×2048 equirectangular texture is generated at runtime from embedded 1:10m coastlines, Natural Earth 1:10m lakes/rivers/glaciers, and the 0.1° real elevation grid (scanline mask rasterisation + separable Catmull-Rom resampling + hypsometric tint + hillshading + polar ice + coast/ice-edge outlines + real rivers), so continents on the globe match the surface; an independent cloud layer drifts above the surface and shifts colour across the day/terminator/night bands
-- **Procedural body realism (GLSL)**: the Sun has granulation, active plages, sunspots with penumbra/umbra and limb darkening; Mars shows rust tones, basaltic dark regions and both polar caps; Jupiter has cream/ochre belts, grey-blue polar hazes and an elliptical Great Red Spot vortex; Saturn has golden-ochre bands and a north-polar hexagon; Uranus is pale cyan with subtle banding; Neptune is deep blue with the Great Dark Spot and methane cirrus; Saturn's C/B/A rings include the Cassini Division and Encke Gap, F ring, and planet-shadow casting; Uranus rings are included; the Moon has maria and ray systems; the starfield is depth-correct so stars never draw over bodies
-- **Spherical Earth surface (always a globe up close)**: graticule, real 1:10m coastlines, lakes and river networks, glaciers and ice shelves, urban areas, major road networks, city and landform labels, real-time hypsometric elevation tinting with hillshading (plus cursor readout), day/night terminator, city lights on the night side, clouds, adaptive position and resolution; detail is rendered as a **persistent off-screen vector texture window with a spherical mesh patch** (panning reuses the window; it is rebuilt only when the footprint leaves it or the resolution mismatches), so you can tilt down to the ground and still see the horizon arc and globe limb; at high zoom the elevation patch resamples the real 0.1° grid pixel-by-pixel in a dedicated Web Worker (`patchWorker.js` + OffscreenCanvas → `ImageBitmap`, main thread stays free, draft first then auto-upgrade to full at rest; main-thread `stepPatch(7)` ≤7 ms/frame fallback), with the full palette: elevation-tint LUT, slope-shaded hillshading with curvature occlusion, slope-based bare rock, aspect-dependent snowline (± snow on sunward/shaded slopes), glaciers/ice sheets with blue crevasses, floating ice shelves, inland lakes, abyssal-hill shading and metre-scale micro-relief
-- **Search**: fuzzy search over bodies (Chinese/English names, moons, asteroids, comets) and city names, with ↑↓ Enter keyboard selection and a `/` shortcut
-- **Scale HUD**: shows level, field of view, target body, lon/lat and resolution (km/px or m/px in surface mode); surface HUD adds apparent solar time and solar altitude
-- **Layers and filters**: 28 layer toggles in three groups ("Space scene / Earth surface / Interface elements"), minimal by default; "Minimal / Show all" presets; every item can be hidden independently
-- **Animation & interaction**: quintic-eased 3D camera flights and surface fly-to with a zoom-out arc; wheel zoom inertia (orbit and surface) with cursor-anchored surface zoom; drag pan inertia; right-drag / Shift-drag tilts the globe; double-click zooms in (surface, cursor-anchored) or focuses a body under the cursor; live surface probe (elevation / elevation class / lat-lon under the cursor, ~15 Hz); `R` resets the view, `Esc` returns to space; focus-indexed orbit-line highlighting and an animated solar corona pulse; hover tooltips on bodies; digit keys 0–9 jump to bodies (0 Sun / 1–8 planets / 9 Earth), `T` or "Now" jumps back to the current instant, `/` focuses search, `L` toggles the layer panel, `J` opens the UTC jump dialog, `U` copies the share link, `Enter` focuses the body nearest the screen centre (or restores the info card on the surface); on the surface arrow keys / `WASD` pan and `Q`/`E` tilt the view; adaptive render resolution (frame-time EMA lowers pixel ratio toward 0.6 and re-raises it when smooth) and hidden-tab pause keep low-end devices usable; drifting Earth clouds, Keplerian differential rotation of the asteroid belt, twinkling stars and flickering comet tails
-
-## Core Characteristics
-
-### Code-only rendering
-
-- **Value**: removes asset size and copyright burden; enables true dependency-free offline operation
-- **Implementation**: GLSL Simplex noise + fbm for planet surfaces; Canvas 2D draws the spherical texture window and Earth's 3D texture is generated by code (`src/shaders/`, `src/render/EarthMap.js`, `src/render/EarthDetail.js`, `src/render/earthTexture.js`)
-- **Differentiation**: compared with astronomy visualizations that ship GB-scale textures, the build output here is only a few MB
-- **Evidence**: no `.png`/`.jpg`/`.glb` asset files in the repository; real geography is stored as vector constants plus a compact binary elevation grid (`public/data/elevation.bin`)
-
-### Cross-scale camera
-
-- **Value**: solves depth precision and control feel across astronomical scales
-- **Implementation**: logarithmic distance zoom + dynamic near plane + camera-relative rendering + near-Earth spherical detail mesh + a continuous orbit↔surface transition (eased blend, camera pose/near-far interpolation, base sphere & clouds fade out while the spherical patch fades in — no jump at any zoom depth) (`src/core/App.js`, `src/render/EarthDetail.js`)
-- **Differentiation**: no scene-switch jump during zoom, unlike staged scene transitions
-- **Evidence**: continuous scroll over 13 orders of magnitude without a scene reload
-
-### Real orbits and real-time alignment
-
-- **Value**: realistic motion and lighting at tiny size, with a high-precision upgrade path
-- **Implementation**: `astronomy-engine` VSOP87/ELP ephemerides for planets and Moon; full IAU 2006 precession + IAU 2000B nutation + IAU 2006 ERA sidereal time + daily UT1−UTC from IERS EOP 20 C04 (`src/core/orientation.js`, `src/data/eop.js`); `earthQuat(jd)` drives the 3D Earth, spherical detail patch, subsolar point, orbit↔surface camera handoff and surface probe through one quaternion chain; lunar rotation/libration follows IAU WGCCRE 2015 E1–E13; optional SPK Type 2 Chebyshev interpolation for DE440 (`src/core/ephemeris.js`, `src/core/astro.js`)
-- **Differentiation**: realistic by default with zero external files; switches seamlessly to a metre-level ephemeris when precision is needed
-- **Evidence**: Earth positions agree with JPL ephemerides at arcsecond level; the terminator, city lights and apparent solar time follow the real UTC instant; `earthQuat(jd)` agrees with GAST + longitude to 0.000″ and the subsolar dot product is 1.000000; `SPKReader` parses standard DAF/SPK files
-
-## Design Details and Engineering Trade-offs
-
-### Earth accuracy trade-off
-
-- **Scenario**: users expect "Earth accurate to the metre", but global 1 m data is petabyte-scale and not public
-- **Approach**: coastlines use Natural Earth 1:10m `ne_10m_land` raw Shapefile vectors at full precision (6,835 polygons, ~439k vertices, quantised to 0.001° ≈ 111 m, longitudes unwrapped across the antimeridian to remove wrap-around bands); inland lakes use Natural Earth 1:10m lakes (scalerank ≤ 8, 986 lake polygons, ~142k vertices, 130 island holes, 0.001° quantisation), rivers use Natural Earth 1:10m rivers (scalerank ≤ 8, 1,556 lines, ~222k vertices, 0.001° quantisation), glaciers/ice shelves use Natural Earth 1:10m glaciated_areas + antarctic_ice_shelves (2,057 polygons, ~169k vertices, distinguishing glaciers/ice sheets from floating ice shelves), urban areas use Natural Earth 1:10m urban_areas (7,316 polygons, ~173k vertices) and roads use Natural Earth 1:10m roads (15,418 lines, ~195k vertices, distinguishing major highways/beltways from secondary roads); land elevation and ocean depth use a 0.1°×0.1° global grid (3600×1800, ≈11.1 km cell spacing, 5 m quantisation, range −10635…7000 m, resampled at build time from Mapzen/AWS Terrain Tiles v1.1 z6 terrarium tiles covering SRTM/ASTER/ETOPO1/GEBCO, with |lat|>85° filled from NOAA ETOPO1 0.25°); runtime applies Catmull-Rom bicubic interpolation + multi-scale ridge detail driven by a 0.1°-neighbourhood relief field + metre-scale micro-relief at high zoom, keeping plains smooth while mountains, rift valleys and island arcs stand out; high-zoom views apply slope-based lighting, bare-rock, snowline and glacier/ice-sheet tinting; Earth orientation uses full IAU 2006 precession + IAU 2000B nutation + IAU 2006 ERA true sidereal time plus IERS EOP 20 C04 daily UT1−UTC, with `earthQuat(jd)` (`src/core/orientation.js`) as the single quaternion chain for the 3D globe, surface detail, subsolar point, camera handoff and probe, so terminator and apparent solar time match the real instant; the subsolar point is rotated from true equator to J2000 and then reduced by GAST; night-side lights come from 12,000 GeoNames cities weighted by log population (batched pre-rendered glow sprite on the spherical surface, same dataset shared with the 3D texture); solar and planetary rotation axes/prime meridians follow IAU WGCCRE models; lunar position is ELP-level and lunar rotation/libration follows IAU WGCCRE 2015 E1–E13 (including ±8° optical/physical libration and polar tilt), with phase display
-- **Why**: under the zero-asset constraint, embedding real measured data as code constants encoded at build time is the best balance of realism, size and feasibility
-
-### Near-surface detail stays spherical instead of unfolding to a flat map
-
-- **Scenario**: if zooming down to the surface switched to a 2D flat map, Earth would stop being a globe; but wrapping a whole globe in a 4K texture would turn to mush at high zoom
-- **Approach**: `EarthDetail` generates a local spherical mesh patch from camera geometry and maps an off-screen Canvas vector texture (coastlines, lakes, rivers, glaciers, urban areas, roads, terrain, city lights) onto it as a persistent texture window. The window radius is derived exactly from the sub-camera point, altitude, tilt and frustum (×1.35 footprint margin); when the view reaches the limb it expands to the full visible spherical cap. The texture is capped at 2048×2048, resolution-quantised in 1.2-power steps, reused across pans, and rebuilt on a 42 ms throttle only when the footprint leaves the window, the resolution ratio mismatches (0.66–1.5× while interacting, 0.88–1.5× at rest; capped views judged by attainable resolution) or surface layers/time change. Screen-space elevation patches (≤1.8 M px) are computed off the main thread by a module Web Worker (`src/render/patchCore.js` + `patchWorker.js`, OffscreenCanvas → `ImageBitmap`) that decodes the same binary elevation grid once; if Workers are unavailable the main thread falls back to `EarthMap.stepPatch(7)` (≤7 ms/frame, draft 0.35 → full); results are swapped in and redrawn once; polygon masks use scanline rasterisation (`src/render/raster.js`, active-edge-table evenodd with holes and longitude wrap) instead of Canvas2D large path fills (≈15.5 s → ≈16–24 ms at 2048×1024–4096×2048)
-- **Why**: "spherical mesh + local high-resolution texture" satisfies both globe geometry and high-zoom detail; camera-relative rendering (translating the scene to the camera origin near the ground) shrinks the near/far ratio from ~10^11 to ~10^4, keeping depth precision
-
-### Asteroid belt as point sets, not individual meshes
-
-- **Scenario**: 18,000 asteroid/Kuiper belt bodies need rendering
-- **Approach**: a single `THREE.Points` draw call
-- **Why**: individual meshes would cause tens of thousands of draw calls and could not run in real time
-
-## Tech Stack and Dependencies
-
-| Category | Technology / Component | Version constraint | Purpose |
-| --- | --- | --- | --- |
-| Runtime | Browser WebGL2 + Canvas 2D | modern browsers | Rendering |
-| Framework | Three.js | ^0.170.0 | 3D scene |
-| Astronomy | astronomy-engine | ^2.1.19 | Planet/Moon ephemerides (VSOP87/ELP) |
-| Build | Vite | ^6.0.0 | Dev server and bundling |
-| Deployment | GitHub Actions + GitHub Pages | — | Automated build and publish |
-| Testing | Manual browser checks + headless Chrome scripts | — | Functional verification |
-
-Third-party dependency details and licences: [THIRD-PARTY.md](./THIRD-PARTY.md).
-
-## Install
-
-Requirements: Node.js 20+, modern browser (WebGL2 and Service Worker support).
-
-```bash
-git clone https://github.com/ntars/skyspan.git
-cd skyspan
-npm install
-```
-
-Verify the install:
-
-```bash
-npm run build
-```
-
-Output: a `dist/` directory is generated with no build errors.
-
-Upgrade: `git pull && npm install`. Uninstall: `rm -rf skyspan`.
-
-## Quick Start
-
-Start the dev server and open the browser:
-
-```bash
+```sh
+npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`. Scroll to zoom, click a body to focus, drag the timeline or press play at the bottom.
+Open [localhost:5173](http://localhost:5173/). The development server skips offline caching.
 
-Expected output: a 3D solar system view with planets along their orbits and the current UTC time at the bottom.
-
-## Deployment (GitHub Pages)
-
-The repository ships a GitHub Actions workflow [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml):
-
-1. Push to `main`/`master`, or run `workflow_dispatch` manually from the Actions page;
-2. The workflow runs `npm ci && npm run build` and publishes `dist/` via the official Pages actions;
-3. On first use, set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**.
-
-Published at: **https://ntars.github.io/skyspan/**
-
-The build uses relative paths (`vite base: './'`), so the same `dist/` works at a domain root or under the `/skyspan/` sub-path; `public/.nojekyll` keeps Jekyll from processing static assets.
-
-## Configuration
-
-There is no configuration file. Inspect and tweak the runtime through `window.__solarApp` in the browser console:
-
-| Key | Type | Default | Purpose | Example |
-| --- | --- | --- | --- | --- |
-| `__solarApp.cam.distance` | number | 2.2e13 | Camera distance (metres) | `1e9` |
-| `__solarApp.jd` | number | now | Julian date | `2451545` |
-| `__solarApp.speed` | number | 86400 | Time multiplier (× real time; default 1 day/s) | `3600` |
-
-Priority: UI interaction > direct console assignment. Hot reload: not supported, refresh required.
-
-URL parameters (for sharing/deep links):
-
-| Parameter | Values | Effect |
-| --- | --- | --- |
-| `view` | `solar` / `outer` / `inner` / `earth` / `surface` | Jump to a level (`surface` is the near-surface view, still rendered on the globe) |
-| `focus` | body id (e.g. `saturn`, `io`) | Focus a body |
-| `elevation` | `1` | Enable the elevation layer |
-| `city` | city name (e.g. `北京`) | Centre the surface map on a city |
-| `on` / `off` | comma-separated layer ids (e.g. `moons,moonOrbits`) | Explicitly toggle layers |
-
-Example: `https://ntars.github.io/skyspan/?view=surface&elevation=1&city=北京`
-
-Layer toggles: click the "图层" (Layers) button at the top right (or press `L`); three groups — Space scene / Earth surface / Interface elements. Satellites, named asteroids, comets, asteroid belt, Kuiper belt, cities, place labels and elevation are hidden by default to keep the view clean; enable them as needed or use "全部显示" (Show all).
-
-Keyboard shortcuts: `0`–`9` jump to bodies (0 Sun / 1–8 planets / 9 Earth), `T` or "Now" returns to the current instant, `/` focuses search, `L` toggles the layer panel.
-
-## API
-
-### Ephemeris interface
-
-```js
-const { ephemeris } = await import('./src/core/ephemeris.js');
-const pos = ephemeris.positionOf(body, jd);
-```
-
-Parameters:
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `body` | object | yes | Body definition (with orbital elements or `naifId`) |
-| `jd` | number | yes | Julian date |
-
-Returns: `{ x, y, z, r }` — Three.js Y-up equatorial J2000 Cartesian coordinates (metres; X = vernal equinox, Y = north celestial pole, Z = -equatorial Y) and heliocentric distance.
-
-Example:
-
-```js
-import { PLANETS } from './src/data/bodies.js';
-import { julianDate } from './src/core/astro.js';
-const earth = PLANETS.find(p => p.id === 'earth');
-console.log(ephemeris.positionOf(earth, julianDate(new Date())));
-```
-
-Loading DE440:
-
-```js
-const res = await fetch('./de440s.bsp');
-console.log(await ephemeris.loadDE440(await res.arrayBuffer()));
-```
-
-Rate limits / quotas: none. See [docs/architecture.md](./docs/architecture.md) for details.
-
-## Directory Structure
-
-```text
-skyspan/
-├── .github/workflows/       # GitHub Actions: build and publish to GitHub Pages
-├── src/
-│   ├── main.js              # Entry
-│   ├── core/                # App controller, astro/orientation (IAU 2006/2000B quaternion chain), ephemeris, terrain, elevation loader & decode worker
-│   ├── data/                # Bodies, bright stars, coastlines/cities, 0.1° elevation grid, IERS EOP UT1−UTC, layers, constants
-│   ├── render/              # Three.js SolarScene, spherical detail EarthDetail, surface texture source EarthMap, elevation patch Worker (patchCore/patchWorker), scanline rasteriser raster, earthTexture generator
-│   ├── shaders/             # GLSL shaders (planets/sun/rings/starfield/comets/clouds/belts/noise)
-│   └── ui/                  # UI components and styles
-├── public/                  # PWA manifest, versioned Service Worker (injected build hash), SVG icon, data/elevation.bin
-├── tests/                   # Unit tests (node --test) and CDP E2E scenarios (npm run test:e2e)
-├── docs/architecture.md     # Architecture notes
-├── THIRD-PARTY.md           # Third-party and data-source declarations
-├── LICENSE                  # MIT licence
-├── README.md                # English documentation (this file)
-└── README.zh-CN.md          # Chinese documentation
-```
-
-## Performance
-
-Test environment: desktop browser / integrated GPU / 1920×1080.
-
-| Metric | Value | Baseline |
-| --- | --- | --- |
-| Initial load | Entry script 4.65 kB (gzip 2.2 kB) → on-demand chunks: App 2.65 MB (gzip 1.74 MB), terrain 1.67 MB (gzip 1.08 MB), patch Worker 2.16 MB (gzip ≈0.9 MB), three 478 kB, CSS 26 kB; elevation grid streams as a separate 6.93 MB binary (gzip ≈5.1 MB) and is decoded in a Worker with a zero-copy buffer transfer; first-frame GLSL compilation ≈ 7.7 s under SwiftShader software rendering (hundreds of ms on a real GPU) | Old single 13.5 MB main bundle (gzip 8.4 MB) blocked first paint; Canvas2D evenodd mask fill alone took ≈ 15.5 s |
-| Earth 3D texture | 4096×2048: scanline mask rasterisation ≈ 22 ms (old Canvas2D evenodd ≈ 1.7 s+); separable Catmull-Rom resampling + 1 m colour LUT (land 2-octave detail, ocean uses real depth directly); build ≈ 0.2 s (JIT-warmed) | Naive per-pixel bicubic + per-pixel colour allocations took ~8.3 s; old mask fill ≈ 1.7 s |
-| Starfield points | ~31,000 points (real bright stars + faint stars + Milky Way band) in one draw call | Per-star drawing would need 31,000 calls |
-| Asteroid/Kuiper belt | 9,000 + 4,200 points, 1 draw call each | Individual meshes not real-time |
-| Surface elevation | Low zoom uses a 2048×1024 world cache (scanline mask 16 ms + bilinear + 2-octave detail, ≈60 ms one-off); high zoom (cam.zoom ≥ 8.2) overlays a viewport elevation patch computed in a Web Worker (`patchWorker.js`, OffscreenCanvas → `ImageBitmap`, ≈0.32 s CPU off the main thread under SwiftShader; draft first, then auto-upgrade to full ≤1.8 M px at rest: slope lighting / bare rock / snowline / glaciers / abyssal hills / metre-scale micro-relief); main-thread fallback is time-sliced `stepPatch(7)` (≤7 ms/frame) | Per-frame full-screen sampling or one synchronous build on the main thread drops frames / stalls |
-| Night-side city lights | 12,000 cities share one pre-rendered 32×32 glow sprite; one `drawImage` per on-screen city on the night side (off-screen / day-side skipped) | Creating a radial gradient per city per frame (thousands of gradient objects at high zoom) |
-| Near-surface detail | Spherical mesh ≤ 192 segments/axis over a persistent texture window on a fixed 2048×2048 off-screen Canvas (reused across pans, never resized); window rebuild throttled at 42 ms (single render ≈ 15–45 ms), only redraws texture on content/time change; elevation patch advances asynchronously; `primeRelief` builds the relief grid 2 ms/frame; max zoom 220000 (0.1 m/screen px, ≈0.12 m/texel) | Old build resized the canvas and redrew on every pan/zoom, forcing WebGL texture rebuild jank |
-
-Bottleneck: GLSL noise is sampled multiple times per pixel; the 4K/120fps target needs a high-end GPU; low-end devices lower the device pixel ratio automatically (frame-time EMA drives `_renderScale` between 1 and 0.6).
-
-Tuning: lower the `devicePixelRatio` cap, reduce fbm octaves, reduce star count. Under software rendering (SwiftShader) surface playback triggers a full 2048×2048 canvas-texture upload every ~150 ms, which throttles the compositor; on a real GPU this is a few milliseconds.
-
-## Security and Privacy
-
-Data collection and storage: no user data collected, no network API calls.
-
-Transport: static site, deployable over HTTPS.
-
-Permission model: no accounts, no authentication. The Service Worker only caches same-origin resources.
-
-Known risk: loading an untrusted DE440 file may consume large amounts of memory.
-
-Vulnerability reporting: GitHub Issues. See [SECURITY.md](./SECURITY.md).
-
-## Compatibility
-
-| Dimension | Support | Status |
-| --- | --- | --- |
-| OS | macOS / Windows / Linux | Any modern browser |
-| Runtime | Node.js 20+ (build only) | Verified |
-| Browsers | Chrome/Edge/Safari/Firefox with WebGL2 | Target support |
-| Database | Not applicable | — |
-
-Explicitly unsupported: old browsers without WebGL, Internet Explorer.
-
-## Known Issues & Limitations
-
-**Known issues**
-
-| Issue | Impact | Workaround | Tracking |
-| --- | --- | --- | --- |
-| 4K/120fps unreachable on integrated GPUs | High-end display target | Lower resolution or pixel ratio | — |
-
-**Current limitations**
-
-The ephemeris is VSOP87/ELP arcsecond-level (planets/Moon); Earth orientation is IAU 2006/2000B + UT1−UTC (IERS EOP 20 C04, 1962–2026, clamped outside the table); the elevation grid is 0.1° resolution (5 m quantisation, ≈11 km spacing) and terrain finer than the grid is approximated by fractal detail; planet surfaces other than Earth are procedural; comet/asteroid orbital elements are approximate and for visualization only. The 0.1° elevation grid ships as a separate 6.93 MB binary (`public/data/elevation.bin`, gzip ≈5.1 MB) decoded in a Worker, while the app itself is split into an on-demand entry (4.65 kB) plus App/terrain/patch-Worker chunks; after the first load the Service Worker precaches the 14 build files under a content-hashed cache name and offers an in-page update bar when a new build is deployed.
-
-**Not implemented**
-
-| Feature | Why not | Status |
-| --- | --- | --- |
-| Real satellite imagery textures | Violates the zero-asset rule | Not planned |
-| Galaxy/cosmic-scale browsing | Out of scope | Not planned |
-| Full orbits for millions of asteroids | Size/usefulness trade-off | Currently 3 named asteroids + procedural belt point sets |
-
-## Versioning
-
-This project has no release versions: `main` is the only version, and every change lands there directly and keeps iterating. No tags, no CHANGELOG — use `git log` to trace a change.
-
-## Roadmap
-
-> The items below are plans, not commitments; actual progress follows the current state of `main`.
-
-| Item | Status |
+| Command | Result |
 | --- | --- |
-| Finer coastline vectors (1:10m), lakes and elevation grid (0.1°) | Completed (Natural Earth 1:10m land/lakes + 0.1°×0.1° global grid 3600×1800 resampled from Mapzen/AWS Terrain Tiles embedded, 5 m quantisation, polar caps from ETOPO1) |
-| Full real star catalogue (BSC5) and real city lights (GeoNames) | Completed (9,096 stars; city lights expanded to 12,000 population-weighted cities) |
-| Real river networks, fuller lakes and multi-scale terrain detail | Completed (NE 1:10m rivers 1,130 lines + lakes ≤7 707 polygons + local-relief-driven multi-scale detail/bare rock/snowline) |
-| Full-precision 0.001° coastlines/lakes/rivers, 12,000-city lights and rendering optimisation | Completed (NE 10m raw Shapefile at full precision: 6,835 land polygons / 986 lakes / 1,556 rivers + 12,000 cities + cached bbox culling and sprite batching) |
-| Glaciers/ice shelves, urban areas, major roads + Earth always a globe up close | Completed (NE 10m: 2,057 glacier polygons / 7,316 urban areas / 15,418 roads + `EarthDetail` spherical detail mesh and fixed-canvas texture window) |
-| Continuous orbit↔surface transition animation | Completed (eased blend factor + camera pose/near-far log interpolation + cross-fade between base sphere/clouds and the spherical patch) |
-| Earth orientation / ephemeris precision (IAU 2006/2000B + UT1−UTC + lunar libration) | Completed (one `orientation.js` quaternion chain across globe/probe/terminator; IERS EOP 20 C04 daily UT1−UTC embedded; lunar IAU WGCCRE 2015 E1–E13 terms) |
-| High-zoom surface accuracy & performance (persistent window + time-sliced patch + scanline masks) | Completed (0.1 m/screen px, ≈0.12 m/texel; draft/full tiers; Canvas2D masks 15.5 s → ≈16–24 ms) |
-| Optional real DEM loading for the surface | Evaluating (weigh against zero-asset rule) |
-| Offline install onboarding | Planned |
+| `npm test` | Run the calculation tests |
+| `npm run build` | Build the static site in `dist/`, including the offline manifest and `NOTICE.txt` |
+| `npm run preview` | Preview an existing build over HTTP |
+| `npm run test:e2e -- --reuse-build` | Test the current build in Chrome, Edge or Chromium |
+| `npm run build:portable` | Produce a single self-contained file at `portable/SkySpan.html` |
 
-## Contributing
+Deploy the entire contents of `dist/` at a root or subdirectory. On HTTPS or localhost, check the offline status in Help after the first load. The portable HTML works from the first launch without a server or a network connection. Renaming or moving it can change how a browser associates saved views with the file.
 
-- Setup: `npm install && npm run dev`
-- Branching: branch `feat/` / `fix/` from `main`
-- Commits: Conventional Commits
-- PR requirements: `npm run build` passes, no external assets introduced, numerical data sources recorded
-- Code of conduct: see [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)
-- Issue templates: see GitHub Issues
+## What the simulation shows
 
-## License
+The timeline runs from 1 January 2000 to 1 January 2100. The planets, Pluto and the Moon use astronomy-engine by default. Other small bodies and moons use approximate orbits. Orbit paths and distant markers are visual guides.
 
-Copyright © 2026 Ntarstudio. Licensed under MIT.
+The Moon’s illuminated fraction uses geocentric geometry, excluding eclipses. Tracking looks along the Earth–Moon direction at close range. Weather, night lights, solar activity and surface textures are procedural illustrations.
 
-Full text in [LICENSE](./LICENSE).
+Earth’s elevation grid has 0.1° spacing, about 11 km at the equator. Measurements use interpolated grid data or lake-level estimates even when the display adds finer relief. The map is unsuitable for surveying or navigation.
 
-## THIRD-PARTY.md Compliance
-
-Third-party components and data sources used by this project, with their licences and copyright notices, are summarised in [THIRD-PARTY.md](./THIRD-PARTY.md). This section does not replace that file.
-
-## Related Files
-
-- Architecture: [docs/architecture.md](./docs/architecture.md)
-- Naming: [docs/naming.md](./docs/naming.md) · Release and deployment: [docs/release.md](./docs/release.md)
-- Third-party notices: [THIRD-PARTY.md](./THIRD-PARTY.md)
-- Contributing: [CONTRIBUTING.md](./CONTRIBUTING.md)
-- Security: [SECURITY.md](./SECURITY.md)
-- Code of conduct: [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)
+[Architecture and view parameters](./docs/architecture.md) · [Deployment](./docs/release.md) · [Contributing](./CONTRIBUTING.md) · [Data and credits](./THIRD-PARTY.md) · [MIT license](./LICENSE)
