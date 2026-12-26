@@ -8,7 +8,7 @@ const DIAMETERS = [31, 16, 23, 25, 16, 20, 35, 26, 24, 23];
 export function bodyRail() {
   const items = ORDER.map((b,i) => `
     <button type="button" class="body-choice" data-body="${b.id}" aria-pressed="false" title="聚焦${b.name}">
-      <span class="portrait"><canvas width="128" height="96" data-size="${DIAMETERS[i]}" aria-hidden="true"></canvas></span>
+      <span class="portrait"><canvas width="128" height="96" data-portrait="${b.id}" data-size="${DIAMETERS[i]}" aria-hidden="true"></canvas></span>
       <span>${b.name}</span>
     </button>`).join('');
   return `<nav id="body-rail" aria-label="快速选择天体">
@@ -33,7 +33,18 @@ export function bodyRail() {
   </nav>`;
 }
 
-// 小尺寸导航图在本地合成一次，不额外创建 WebGL 上下文或编译其它行星着色器。
+// 同一天体的目录、资料与导航复用一张小图；不额外创建 WebGL 上下文。
+const portraits = new Map();
+export function drawPortraits(root) {
+  for (const canvas of root.querySelectorAll('[data-portrait]')) {
+    const source = portraits.get(canvas.dataset.portrait);
+    if (!source) continue;
+    const scale = canvas.dataset.size ? +canvas.dataset.size / source.radius : 0.75;
+    const w = source.canvas.width * scale, h = source.canvas.height * scale;
+    canvas.getContext('2d').drawImage(source.canvas, (canvas.width-w)/2, (canvas.height-h)/2, w, h);
+  }
+}
+
 export function paintPortraits(earthMap, weather) {
   const preview = document.createElement('canvas');
   preview.width = 256;
@@ -41,12 +52,15 @@ export function paintPortraits(earthMap, weather) {
   const p = preview.getContext('2d', { willReadFrequently: true });
   p.drawImage(earthMap, 0, 0, 256, 128);
   const pixels = p.getImageData(0, 0, 256, 128).data;
-  for (const canvas of document.querySelectorAll('.portrait canvas')) {
+  for (const body of Object.values(BODY_BY_ID)) {
+    const id = body.id;
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 96;
     const ctx = canvas.getContext('2d');
-    const id = canvas.closest('button').dataset.body;
-    const body = BODY_BY_ID[id];
     const random = mulberry32(body.radius | 0);
-    const r = +canvas.dataset.size;
+    const r = id === 'saturn' ? 26 : id === 'sun' ? 31 : 36;
+    portraits.set(id, { canvas, radius: r });
     ctx.translate(64, 48);
     ctx.rotate(id === 'saturn' ? -0.36 : 0.14);
     const ring = (from, to) => {
@@ -114,4 +128,5 @@ export function paintPortraits(earthMap, weather) {
     ctx.restore();
     if (id === 'saturn') ring(0,Math.PI);
   }
+  drawPortraits(document);
 }

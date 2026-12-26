@@ -9,7 +9,9 @@ import { ICONS } from './icons.js';
 import { shell } from './shell.js';
 import { TYPE_LABEL, escapeText as esc, bodyLinks, selectExploreTab } from './explore.js';
 import { ViewLibrary } from './library.js';
+import { drawPortraits } from './bodyRail.js';
 import { OrbitMap } from './orbitMap.js';
+import { placeLabels } from './labels.js';
 
 const el = id => document.getElementById(id);
 
@@ -108,6 +110,15 @@ export class UI {
       this._syncRestore();
     });
     this.searchCompact.addEventListener('change', () => this.closeSearch());
+    const smallMap = matchMedia('(max-width: 720px) and (orientation: portrait)');
+    const moveScale = () => {
+      const scale = el('map-scale');
+      if (smallMap.matches) el('view-tools').prepend(scale);
+      else el('north-up').after(scale);
+      this._scaleMpp = null;
+    };
+    moveScale();
+    smallMap.addEventListener('change', moveScale);
   }
 
   build() {
@@ -117,11 +128,13 @@ export class UI {
     this.library = new ViewLibrary(this.h, msg => this.toast(msg), () => this.closeTopPanel());
     this.bindPanels(root);
     this.bindNavigation(root);
+    // 只有控件尺寸、显隐或窗口改变时才读取布局。天体与地名共用同一组避让区。
+    const obstacles = ['topbar', 'view-tools', 'timeline', 'body-rail', 'hud',
+      'info-card', 'compact-info', 'surface-tools'].map(el);
     const bounds = new ResizeObserver(() => {
-      this.bottomInset = innerHeight - Math.min(innerHeight,
-        ...[el('timeline'), el('body-rail')].map(n => n.offsetHeight ? n.getBoundingClientRect().top : innerHeight));
+      this.labelBounds = obstacles.map(node => node.getBoundingClientRect()).filter(r => r.width && r.height);
     });
-    for (const id of ['ui-root','body-rail','timeline']) bounds.observe(el(id));
+    for (const node of [root, ...obstacles]) bounds.observe(node);
     el('day-back').onclick = () => this.h.onStepDays(-1);
     el('day-next').onclick = () => this.h.onStepDays(1);
 
@@ -624,15 +637,16 @@ export class UI {
 
   // ---------- HUD ----------
   /** 写 HUD 并缓存上次值：仅在文本/进度变化时触碰 DOM（每帧调用也几乎零开销） */
-  setHUD({ level, fov, target, geo, logFrac, surface }) {
+  setHUD({ level, fov, target, geo, solar, logFrac, surface }) {
     const c = this._hud || (this._hud = {});
     const geoText = geo || '';
     if (c.level !== level) { c.level = level; el('h-level').textContent = level; }
     if (c.fov !== fov) { c.fov = fov; el('h-fov').textContent = fov; }
     if (c.target !== target) { c.target = target; el('h-target').textContent = target; }
+    if (c.solar !== solar) { c.solar = solar; el('h-sun').textContent = solar; }
     if (c.geo !== geoText) {
       c.geo = geoText;
-      el('h-geo').textContent = geoText;
+      el('h-loc').textContent = geoText;
       el('h-geo-cell').classList.toggle('hide', !geoText);
     }
     const frac = Math.max(0, Math.min(1, logFrac));
@@ -649,7 +663,8 @@ export class UI {
       el('recenter').title = surface ? '正北俯视 (F)' : '重新聚焦 (F)';
       el('recenter').setAttribute('aria-label', el('recenter').title);
     }
-    el('h-target').hidden = target === level || target === '太阳' || surface;
+    const hideTarget = target === level || target === '太阳' || surface;
+    if (c.hideTarget !== hideTarget) { el('h-target').hidden = hideTarget; c.hideTarget = hideTarget; }
   }
 
   setMapScale(mpp, heading) {
@@ -659,7 +674,7 @@ export class UI {
     }
     if (this._scaleMpp === mpp) return;
     this._scaleMpp = mpp;
-    const max = 86 * mpp;
+    const max = (innerWidth < 375 ? 58 : 86) * mpp;
     const factor = 10 ** Math.floor(Math.log10(max));
     const value = factor * (max >= factor*5 ? 5 : max >= factor*2 ? 2 : 1);
     const scale = el('map-scale');
@@ -682,7 +697,7 @@ export class UI {
     if (this._activeLevel === level) return;
     this._activeLevel = level;
     this.syncPresentation();
-    el('levels').querySelectorAll('.lv').forEach(d => {
+    document.querySelectorAll('#levels .lv, #system-scales button').forEach(d => {
       const on = d.dataset.level === level;
       d.classList.toggle('active', on);
       if (on) d.setAttribute('aria-current', 'true');
@@ -747,7 +762,7 @@ export class UI {
     el('ic-name').classList.toggle('long', title.length > 4);
     el('ic-en').textContent = ({solar: 'Solar System', inner: 'Inner planets', outer: 'Outer planets'})[view] || body.en;
     const category = body.parent ? this._lastInfo.extra.parentName + '的卫星' : TYPE_LABEL[body.type];
-    const label = overview ? '以太阳为中心' : category;
+    const label = overview ? '光点大小不表示实际直径' : category;
     el('ic-badge').textContent = label;
     const action = surface ? '选择地点' : overview ? '回到地球' : body.id === 'earth' ? '探索地表'
       : body.parent ? '前往母星' : MOONS.some(m => m.parent === body.id) ? '查看卫星' : '太阳系全景';
@@ -774,6 +789,7 @@ export class UI {
     el('detail-desc').textContent = body.desc;
     const related = body.parent ? [ALL_BODIES.find(b => b.id === body.parent)] : MOONS.filter(m => m.parent === body.id);
     el('related').innerHTML = related.length ? `<h3 class="section-title">${body.parent ? '母星' : '可探索的卫星'}</h3><div class="destinations">${bodyLinks(related)}</div>` : '';
+    drawPortraits(el('related'));
     const rows = [];
     if (body.type === 'moon') {
       rows.push(['母星', extra.parentName || '—']);
@@ -792,7 +808,7 @@ export class UI {
       if (body.gravity != null) rows.push(['表面重力', `${body.gravity} m/s²`]);
       if (body.temp != null) rows.push(['平均温度', `${body.temp} °C`]);
       if (body.tilt) rows.push(['转轴倾角', `${+(+body.tilt).toFixed(2)}°`]);
-      if (body.moons != null && body.type !== 'star') rows.push(['已知卫星', `${body.moons} 颗`]);
+      if (related.length) rows.push(['收录卫星', `${related.length} 颗`]);
       if (body.albedo != null && body.type !== 'star') rows.push(['反照率', `${body.albedo}`]);
     }
     el('ic-stats').innerHTML = rows.map(([k, v]) => `<div class="stat"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
@@ -899,7 +915,7 @@ export class UI {
   updateLabels(items) {
     const layer = el('labels');
     const seen = new Set();
-    for (const it of items) {
+    for (const it of placeLabels(items, innerWidth, innerHeight, this.labelBounds)) {
       seen.add(it.id);
       let node = this.labelEls.get(it.id);
       if (!node) {
@@ -913,12 +929,12 @@ export class UI {
         layer.appendChild(node);
         this.labelEls.set(it.id, node);
       }
-      const onScreen = it.visible && it.x > -40 && it.x < innerWidth - 22 && it.y > 30 && it.y < innerHeight - (this.bottomInset || 0) - 21;
-      if (onScreen) {
-        node.style.transform = `translate(${it.x.toFixed(1)}px, ${it.y.toFixed(1)}px)`;
-        node.style.opacity = it.opacity ?? 0.9;
-      }
-      node.classList.toggle('hide', !onScreen);
+      const {left, top, right} = it.box;
+      node.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
+      node.style.width = Math.round(right - left) + 'px';
+      node.style.opacity = it.opacity ?? 0.9;
+      node.classList.toggle('reverse', it.side < 0);
+      node.classList.remove('hide');
     }
     for (const [id, node] of this.labelEls) if (!seen.has(id)) node.classList.add('hide');
   }

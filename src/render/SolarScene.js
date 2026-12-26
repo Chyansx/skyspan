@@ -99,7 +99,8 @@ export class SolarScene {
     const g = c.getContext('2d');
     const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
     grd.addColorStop(0, 'rgba(255,255,255,1)');
-    grd.addColorStop(0.22, 'rgba(255,255,255,.62)');
+    grd.addColorStop(0.16, 'rgba(255,255,255,1)');
+    grd.addColorStop(0.24, 'rgba(255,255,255,.42)');
     grd.addColorStop(0.5, 'rgba(255,255,255,.18)');
     grd.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = grd;
@@ -263,7 +264,7 @@ export class SolarScene {
       {
         const sm = new THREE.SpriteMaterial({
           map: this._glowTex,
-          color: new THREE.Color(body.color ?? 0xffffff),
+          color: new THREE.Color(body.color ?? 0xffffff).lerp(new THREE.Color(0xffffff), 0.12),
           transparent: true, opacity: 0.5, depthWrite: false,
           blending: THREE.AdditiveBlending
         });
@@ -436,7 +437,7 @@ export class SolarScene {
       const pts = sampleOrbit(body, N);
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-      const base = body.type === 'planet' ? 0.48 : body.type === 'comet' ? 0.32 : 0.30;
+      const base = body.type === 'planet' ? 0.58 : body.type === 'comet' ? 0.32 : 0.26;
       const line = new THREE.Line(g, new THREE.LineBasicMaterial({
         color: body.color, transparent: true,
         opacity: base, blending: THREE.AdditiveBlending, depthWrite: false
@@ -568,8 +569,8 @@ export class SolarScene {
         const tiny = rec.body.type !== 'planet' && !sun;
         rec.glow.visible = r < 12 && !this.sceneShift && (focalDist >= 4e9 || sun);
         if (rec.glow.visible) {
-          rec.glow.scale.setScalar(Math.max(sun ? 41 : tiny ? 9 : 14, r * 5) * dist / pixels);
-          rec.glow.material.opacity = (sun ? 1 : tiny ? 0.48 : 0.88) * Math.min(1, (12 - r) * 0.1);
+          rec.glow.scale.setScalar(Math.max(sun ? 48 : tiny ? 13 : 21, r * 5) * dist / pixels);
+          rec.glow.material.opacity = (sun ? 1 : tiny ? 0.70 : 1) * Math.min(1, (12 - r) * 0.1);
         }
       }
     }

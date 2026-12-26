@@ -33,6 +33,9 @@ html,body,#app {
   font-family: var(--sans); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
 }
 #app { position: relative; height: 100dvh; isolation: isolate }
+#ui-root.overview::before {
+  background: linear-gradient(to bottom, #020409e6, transparent 15%, transparent 73%, #020409ed);
+}
 #scene, #ui-root { position: absolute; inset: 0; width: 100%; height: 100% }
 #scene { display: block; touch-action: none; cursor: grab; background: var(--bg) }
 #scene:focus-visible { outline-offset: -3px }
@@ -116,11 +119,11 @@ button[aria-expanded=true] { color: var(--accent) }
 #orbit-map:hover { opacity: 1 }
 #orbit-map canvas { display: block; width: 100%; height: auto }
 .ic-title,.ic-actions { display: flex; align-items: center; gap: 11px }
-.ic-title { flex-wrap: wrap; row-gap: 0 }
+.ic-title { position: relative; flex-wrap: wrap; row-gap: 0; padding-right: 30px }
 #ic-name { font-weight: 500; font-size: clamp(31px,2.5vw,41px); letter-spacing: .04em; line-height: 1.25; text-wrap: balance }
 #ic-name.long { font-size: clamp(22px,1.8vw,30px); line-height: 1.4 }
 #ic-en { font-family: Georgia, 'Times New Roman', serif; color: var(--dim); font-size: 21px; font-style: italic; padding-top: 5px }
-#ic-close { margin-left: auto; color: var(--muted) }
+#ic-close { position: absolute; top: 4px; right: 0; color: var(--muted) }
 #ic-badge { display: block; color: var(--muted); font-size: 13px; margin-top: 6px }
 #ic-key { margin-top: 20px; display: grid; gap: 10px }
 #ic-key div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px }
@@ -137,7 +140,11 @@ button[aria-expanded=true] { color: var(--accent) }
 #ic-restore { font-size: 23px; min-height: 42px; color: var(--text) }
 #ic-restore strong { line-height: 1.3; font-weight: 500; overflow: hidden; text-overflow: ellipsis; max-width: 38vw }
 #ic-restore svg { width: 17px; height: 17px; color: var(--dim) }
-.overview #ic-key, .overview #details-btn { display: none }
+.overview #ic-key, .overview #details-btn, #system-scales { display: none }
+.overview #system-scales { display: flex; justify-content: space-between; margin-top: 20px; border-block: 1px solid var(--stroke) }
+#system-scales button { flex: 1; min-height: 44px; color: var(--muted); font-size: 13px }
+#system-scales :is(button:hover, .active) { color: white }
+#system-scales button.active { box-shadow: inset 0 -1px var(--accent) }
 #surface-tools {
   display: none; position: absolute; z-index: 3; left: var(--left); top: calc(var(--safe-t) + 82px);
   align-items: center; padding: 0 5px; border-radius: 7px; backdrop-filter: blur(12px); background: var(--float);
@@ -161,6 +168,7 @@ button[aria-expanded=true] { color: var(--accent) }
 #h-level { color: var(--dim) }
 #h-fov,#h-geo { font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: .01em }
 #h-geo { color: #e3efff }
+#h-sun::before { content: ' · ' }
 .surface #hud { top: calc(var(--safe-t) + 82px); bottom: auto; background: var(--float); padding: 10px 14px; border-radius: 7px; backdrop-filter: blur(12px) }
 .surface #hud .hud-cell { display: none }
 #refine-badge { display: none; align-items: center; font: 12px var(--sans); color: var(--accent) }

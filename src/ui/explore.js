@@ -19,7 +19,7 @@ export function panelHeading(title, id, desc = '') {
 
 export function bodyLinks(bodies) {
   return bodies.map(b => `<button type="button" class="destination" data-go="${b.id}">
-    <i style="--body-color:#${b.color.toString(16).padStart(6,'0')}"></i>
+    <canvas width="96" height="72" data-portrait="${b.id}" aria-hidden="true"></canvas>
     <span>${b.name}<small>${b.en}</small></span></button>`).join('');
 }
 

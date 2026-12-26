@@ -29,11 +29,18 @@ export function portraitLayout(w, h) {
   const top = landscape ? 51 : phone ? 106 : h <= 740 ? 67 : 80;
   const bottom = landscape ? 118 : phone ? (h <= 660 ? 178 : 230) : side ? (h <= 740 ? 151 : 176) : 197;
   return {
+    // 竖屏下按较短的水平视场容纳主要轨道。
+    overviewScale: Math.max(1, 0.9 * h / w),
     dx: side ? Math.min(156, w * 0.077) : 0,
     dy: (top - bottom) / 2,
     width: w * (side ? 0.556 : landscape ? 0.51 : phone ? 0.87 : 0.78),
     height: Math.max(h * 0.36, Math.min(h * 0.72, h - top - bottom))
   };
+}
+
+export function overviewLevel(distance, scale = 1) {
+  const d = Math.log10(distance / scale);
+  return d >= 13.2 ? 'solar' : d >= 12 ? 'outer' : d >= 10.5 ? 'inner' : null;
 }
 
 // 只在初次取景或主动归位时比较晨昏两侧。以高程格网粗估向阳面陆地比例，
@@ -83,7 +90,7 @@ export function portraitPose(body, position, width, height, jd) {
   return { yaw: wrapAngle(yaw), pitch, distance };
 }
 
-export function encodeView({ jd, layers, earthBlend, surf, cam, focusId, _portrait }) {
+export function encodeView({ jd, layers, earthBlend, surf, cam, focusId, fitView, frame }) {
   const p = new URLSearchParams();
   p.set('t', dateFromJD(jd).toISOString().replace(/\.000Z$/, 'Z'));
   if (earthBlend > 0.5) {
@@ -95,13 +102,13 @@ export function encodeView({ jd, layers, earthBlend, surf, cam, focusId, _portra
     if (surf.heading) p.set('heading', String(wrapAngle(surf.heading)));
   } else {
     p.set('focus', focusId);
-    if (_portrait) p.set('fit', '1');  // 新设备按屏幕尺寸重新取景，旧链接仍按 dist 还原
+    if (fitView) p.set('fit', '1');  // 新设备按屏幕尺寸重新取景，旧链接仍按 dist 还原
     const shortDist = cam.distance.toExponential(5);
     p.set('dist', +shortDist === cam.distance ? shortDist : String(cam.distance));
     p.set('yaw', String(cam.yaw));
     p.set('pitch', String(cam.pitch));
-    const d = Math.log10(cam.distance);
-    if (d >= 10.5) p.set('view', d >= 13.2 ? 'solar' : d >= 12 ? 'outer' : 'inner');
+    const level = overviewLevel(cam.distance, frame?.overviewScale);
+    if (level) p.set('view', level);
   }
   for (const on of [true, false]) {
     const ids = LAYERS.filter(l => l.default !== on && layers.get(l.id) === on).map(l => l.id);

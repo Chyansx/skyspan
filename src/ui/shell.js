@@ -36,7 +36,7 @@ function header() {
   <div id="hud">
     <div class="hud-cell"><span id="h-level">地球</span><span id="h-target">地球</span></div>
     <div class="hud-cell h-fov"><span>视场</span><span id="h-fov"></span></div>
-    <div id="h-geo-cell" class="hide"><span id="h-geo"></span></div>
+    <div id="h-geo-cell" class="hide"><span id="h-geo"><span id="h-loc"></span> <span id="h-sun"></span></span></div>
     <span id="refine-badge" aria-hidden="true"><i></i>地形细化中</span>
   </div>`;
 }
@@ -52,6 +52,11 @@ function info() {
     </div>
     <span id="ic-badge"></span>
     <div id="ic-key"></div>
+    <nav id="system-scales" aria-label="行星轨道范围">
+      <button type="button" data-level="inner">内行星</button>
+      <button type="button" data-level="outer">外行星</button>
+      <button type="button" data-level="solar">太阳系</button>
+    </nav>
     <div class="ic-actions">
       <button type="button" id="primary-action"></button>
       <button type="button" id="details-btn" aria-expanded="false" aria-controls="detail-panel">${ICONS.info}资料</button>
@@ -153,6 +158,12 @@ export function shell(helpRows) {
           <button type="button" id="offline-action" hidden></button>
           <button type="button" id="install" hidden>安装 SkySpan</button>
         </section>
+        <div class="gesture-help">
+          <h3 class="section-title">触屏操作</h3>
+          <p>拖动旋转，双指捏合缩小、张开放大。左右滑动底部的天体列表，轻点名称切换。</p>
+          <p>在地表用两指上下滑动改变倾角，轻点地图可查看海拔或水深。点北针回到朝北俯视。</p>
+          <p>收到视角链接或分享码后，粘贴到搜索框就能打开。</p>
+        </div>
         <h3 class="section-title">操作与快捷键</h3>
         <div class="hp-grid">${helpRows.map(([k,d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('')}</div>
         <h3 class="section-title">关于 SkySpan</h3>

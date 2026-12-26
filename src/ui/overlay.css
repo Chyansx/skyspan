@@ -1,24 +1,24 @@
 /* ============ 天体标签 ============ */
 #labels{position:absolute;inset:0;pointer-events:none;z-index:1;overflow:hidden}
-.label{position:absolute;top:0;left:0;display:flex;align-items:center;gap:5px;margin-top:-2px;padding:3px 8px 3px 8px;border-radius:11px;
-  font-size:13px;color:rgba(233,241,252,.96);text-shadow:0 1px 6px rgba(0,0,0,.95);white-space:nowrap;will-change:transform,opacity;opacity:.9;
-  transition:opacity .2s ease,background .15s ease,color .15s ease;pointer-events:auto;cursor:pointer;background:transparent;border:0}
-.label.hide{visibility:hidden;opacity:0 !important;pointer-events:none !important}
-.label:hover,.label:focus-visible{color:#fff;background:rgba(12,18,32,.62);text-shadow:none}
-.label i{width:4px;height:4px;border-radius:50%;background:currentColor;opacity:.75;flex:0 0 auto}
-.label.moon{font-size:11px;color:var(--dim)}
-.label.earth{color:#a5d8ff;font-weight:600}
-.label.sun{color:#ffc679;font-weight:600}
-.label.dwarf{color:#c3b3ff}
-.label.minor{color:#a9d8cf;font-size:11px}
-.label.comet{color:#9fe8ff;font-size:11px;font-style:italic}
-
+.label {
+  position: absolute; top: 0; left: 0; display: flex; align-items: center; height: 24px;
+  padding: 0 7px; border-radius: 4px; font-size: 13px; color: #e4e9f1;
+  text-shadow: 0 1px 6px #000, 0 1px 3px #000; white-space: nowrap; opacity: .9;
+  pointer-events: auto; cursor: pointer; transition: background .15s, color .15s;
+}
+.label.reverse { flex-direction: row-reverse }
+.label:hover,.label:focus-visible { color: white; background: #0c1220be; text-shadow: none }
+.label i { flex: none }
+.label.moon { font-size: 12px; color: var(--dim) }
+.label.earth { color: #b9dcff; font-weight: 600 }
+.label.sun { color: var(--accent); font-weight: 600 }
+.label.dwarf,.label.minor,.label.comet { color: #b8c1d2; font-size: 12px }
 .label.city,.label.geography {
-  margin: -12px 0 0 -6px; height: 24px; gap: 7px; padding-left: 3px; color: white;
+  gap: 7px; padding: 0 3px; color: white;
   font-size: 13px; font-weight: 500; text-shadow: 0 1px 3px #000,0 0 6px #000,0 0 9px #000;
 }
 .label.city i,.label.geography i {
-  width: 6px; height: 6px; opacity: 1; background: var(--accent);
+  width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
   box-shadow: 0 0 0 1px #231d12b0, 0 1px 4px #000;
 }
 .label.geography i { border-radius: 0; background: white; transform: rotate(45deg) }

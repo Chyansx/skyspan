@@ -13,7 +13,7 @@ import { earthQuat, earthQuatInv } from './orientation.js';
 import { helioPositionOf } from './ephemeris.js';
 import { elevationAt, elevationLabel, primeRelief } from './terrain.js';
 
-import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, portraitLayout, portraitPose } from './viewState.js';
+import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, overviewLevel, portraitLayout, portraitPose } from './viewState.js';
 // 影响地球二维贴图内容的地表图层：仅这些图层切换时才需重建球面细节窗口
 const EARTH_LAYER_IDS = new Set(['coast', 'rivers', 'ice', 'roads', 'urban', 'graticule', 'elevation', 'dayNight', 'clouds']);
 
@@ -168,13 +168,16 @@ export class App {
     if (layer && !(params.get('off') || '').split(',').includes(layer)) state[layer] = true;
     for (const [key, on] of Object.entries(state)) this.layers.set(key, on);
     this.selectBody(rec);
-    const pose = level && !focus && id === 'sun'
-      ? { distance: level.distance, yaw: 0.55, pitch: 0.45 }
+    const overview = level?.focus === 'sun' && id === 'sun';
+    const pose = overview
+      ? this.overviewPose(view)
       : portraitPose(rec.body, rec.root.position, innerWidth, innerHeight, this.jd);
     this.cam.target.copy(rec.root.position);
     const { min, max } = this.zoomLimits();
-    this._portrait = (!params.has('dist') || params.get('fit') === '1') && !level && view !== 'surface';
-    const d = this._portrait ? pose.distance : num('dist', pose.distance);
+    if ((!params.has('dist') || params.get('fit') === '1') && view !== 'surface') {
+      this.fitView = overview ? view : 'body';
+    }
+    const d = this.fitView ? pose.distance : num('dist', pose.distance);
     this.cam.distance = Math.max(min, Math.min(max, d > 0 ? d : pose.distance));
     this.cam.yaw = wrapAngle(num('yaw', pose.yaw));
     this.cam.pitch = Math.max(-1.45, Math.min(1.45, num('pitch', pose.pitch)));
@@ -278,9 +281,11 @@ export class App {
     const w = innerWidth, h = innerHeight;
     this.solar.resize(w, h);
     this.frame = portraitLayout(w, h);
-    if (this._portrait && !this.earthBlend) {
+    if (this.fitView && !this.earthBlend) {
       const rec = this.solar.bodies.get(this.focusId);
-      const pose = portraitPose(rec.body, rec.root.position, w, h);
+      const pose = this.fitView === 'body'
+        ? portraitPose(rec.body, rec.root.position, w, h)
+        : this.overviewPose(this.fitView);
       if (this.camTrace) this.camTrace.to.distance = pose.distance;
       else this.cam.distance = pose.distance;
     }
@@ -431,6 +436,7 @@ export class App {
         }
       } else {
         this.panVel.mode = 'orbit';
+        if (this.camTrace) this.fitView = null;
         this.camTrace = null;
         this._pendingCity = null;
         this.cam.distTarget = null;
@@ -571,7 +577,7 @@ export class App {
   }
 
   zoom(f) {
-    this._portrait = false;
+    this.fitView = null;
     this.camTrace = null;
     this._pendingCity = null;
     const { min, max } = this.zoomLimits();
@@ -799,7 +805,7 @@ export class App {
     this.cam.target.copy(earthPos);
     const home = portraitPose(BODY_BY_ID.earth, earthPos, innerWidth, innerHeight);
     this.cam.distance = Math.max(home.distance, EARTH_R + alt);
-    this._portrait = true;
+    this.fitView = 'body';
     this.cam.yaw = Math.atan2(wd.x, wd.z);
     this.cam.pitch = Math.max(-1.45, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, wd.y)))));
     this.camTrace = null;
@@ -852,7 +858,7 @@ export class App {
     this.camTrace = this.cam.distTarget = this._pendingCity = null;
     this.surf.trace = this.surf.zoomTarget = null;
     this.surf.anchorX = this.surf.anchorY = null;
-    this._portrait = false;
+    this.fitView = null;
   }
 
   selectBody(rec) {
@@ -873,8 +879,12 @@ export class App {
     if (layer) this.layers.set(layer, true);
     this.selectBody(rec);
     const pose = portraitPose(rec.body, rec.root.position, innerWidth, innerHeight, this.jd);
-    this._portrait = true;
+    this.fitView = 'body';
     this.flyToCam(rec.root.position, pose, 1.45, id);
+  }
+
+  overviewPose(key) {
+    return { distance: LEVELS[key].distance * this.frame.overviewScale, yaw: 0.55, pitch: 0.36 };
   }
 
   gotoLevel(key) {
@@ -897,7 +907,8 @@ export class App {
     this.cancelMotion();
     const rec = this.solar.bodies.get('sun');
     this.selectBody(rec);
-    this.flyToCam(rec.root.position, { distance: LEVELS[key].distance, yaw: 0.55, pitch: 0.45 }, 1.45, 'sun');
+    this.fitView = key;
+    this.flyToCam(rec.root.position, this.overviewPose(key), 1.45, 'sun');
   }
 
   flyToSurface(destination) {
@@ -1237,15 +1248,16 @@ export class App {
     else { this.updateBlendCamera(b); this.applyEarthFade(b); }
 
     // 保持镜头光轴指向天体，通过偏轴投影为左侧简介和下方导航留白。
-    // 地表和全景使用居中投影，鼠标射线、星下点、球面覆盖仍共用同一几何。
+    // 全景按视野大小逐渐留出导航区，地表恢复居中投影。
     const c = this.solar.camera;
     const w = innerWidth, h = innerHeight;
     const ratio = this.cam.distance / BODY_BY_ID[this.focusId].radius;
     const framing = (1 - b) * (1 - THREE.MathUtils.smoothstep(ratio, 10, 45))
                   * THREE.MathUtils.smoothstep(ratio, 1.45, 3.2);
     const side = this.layers.get('uiInfo') && !this.ui.infoClosed;
-    const dx = this.ui.immersive ? 0 : framing * (side ? this.frame.dx : 0);
-    const dy = this.ui.immersive ? 0 : framing * (this.layers.get('uiLevels') ? this.frame.dy : 0);
+    const wide = (1 - b) * THREE.MathUtils.smoothstep(this.cam.distance, 1e10, 1e11);
+    const dx = this.ui.immersive || !side ? 0 : (framing + 0.4*wide) * this.frame.dx;
+    const dy = this.ui.immersive || !this.layers.get('uiLevels') ? 0 : (framing + wide) * this.frame.dy;
     if (dx || dy) {
       const v = c.view;
       if (!v?.enabled || v.offsetX !== -dx || v.offsetY !== -dy || v.width !== w || v.height !== h) {
@@ -1280,16 +1292,11 @@ export class App {
 
   updateHUD() {
     const d = this.cam.distance;
-    const logD = Math.log10(d);
     const fov = 2 * d * Math.tan(24 * DEG) * innerWidth / innerHeight;
     const surface = this.surfBlend > 0.5;
 
-    let levelKey;
-    if (surface) levelKey = 'surface';
-    else if (logD >= 13.2) levelKey = 'solar';
-    else if (logD >= 12.0) levelKey = 'outer';
-    else if (logD >= 10.5) levelKey = 'inner';
-    else levelKey = this.focusId === 'earth' ? 'earth' : null;   // 行星近景不对应「地球」层级
+    const levelKey = surface ? 'surface' :
+      overviewLevel(d, this.frame.overviewScale) || (this.focusId === 'earth' ? 'earth' : null);
 
     let levelName;
     if (surface) levelName = '地球地表';
@@ -1297,7 +1304,7 @@ export class App {
     else if (levelKey) levelName = LEVELS[levelKey].name;
     else levelName = this.solar.bodies.get(this.focusId)?.isMoon ? '卫星近景' : this.focusId === 'sun' ? '恒星近景' : '天体近景';
 
-    let geo = '';
+    let geo = '', solar = '';
     let mppSurf = 0;
     if (surface) {
       const c = this.surf;
@@ -1308,7 +1315,6 @@ export class App {
       const lonNorm = wrapLongitude(c.lon);
       const mppTxt = mpp >= 1000 ? `${(mpp / 1000).toFixed(mpp >= 10000 ? 0 : 1)} km/px` : `${mpp.toFixed(mpp >= 10 ? 0 : 1)} m/px`;
       // 当地视太阳时 + 太阳高度角（真实时刻）
-      let solar = '';
       if (this.jd != null) {
         const ss = this.earth.solarState(this.jd);
         if (ss) {
@@ -1318,10 +1324,10 @@ export class App {
           const la = c.lat * Math.PI / 180, dec = ss.lat * Math.PI / 180;
           const dLon = (lonNorm - ss.lon) * Math.PI / 180;
           const sunAlt = Math.asin(Math.max(-1, Math.min(1, Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(dLon))));
-          solar = ` · 视太阳时 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ☀ ${(sunAlt * 180 / Math.PI).toFixed(0)}°`;
+          solar = `视太阳时 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ☀ ${(sunAlt * 180 / Math.PI).toFixed(0)}°`;
         }
       }
-      geo = `${Math.abs(c.lat).toFixed(2)}°${c.lat >= 0 ? 'N' : 'S'} ${Math.abs(lonNorm).toFixed(2)}°${lonNorm >= 0 ? 'E' : 'W'} · ${mppTxt}${solar}`;
+      geo = `${Math.abs(c.lat).toFixed(2)}°${c.lat >= 0 ? 'N' : 'S'} ${Math.abs(lonNorm).toFixed(2)}°${lonNorm >= 0 ? 'E' : 'W'} · ${mppTxt}`;
     }
 
     const body = BODY_BY_ID[this.focusId];
@@ -1329,7 +1335,7 @@ export class App {
       level: levelName,
       fov: surface && mppSurf ? fmtDistance(innerWidth * mppSurf) : fmtDistance(fov),
       target: body ? body.name : this.focusId,
-      geo,
+      geo, solar,
       logFrac: surface ? 1 : (Math.log10(d) - 5) / (Math.log10(2.2e13) - 5),
       surface
     });
@@ -1412,22 +1418,15 @@ export class App {
         if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1) continue;
         const x = (1 + p.x) * innerWidth / 2;
         const y = (1 - p.y) * innerHeight / 2;
-        const width = point.name.length * 14 + 22;
-        if (x + width > innerWidth - 4 || y < 50 || y > innerHeight - (this.ui.bottomInset || 0) - (innerWidth <= 720 ? 69 : 20)) continue;
         items.push({
-          id: (city ? 'city:' : 'place:') + point.name, name: point.name, x, y, width,
-          distance: Math.hypot(p.x * camera.aspect, p.y), visible: true,
+          id: (city ? 'city:' : 'place:') + point.name, name: point.name, x, y,
+          distance: Math.hypot(p.x * camera.aspect, p.y),
           cls: city ? 'city' : 'geography', point: true
         });
       }
     }
     items.sort((a,b) => a.distance - b.distance);
-    const visible = [];
-    for (const item of items) {
-      if (visible.some(p => Math.abs(p.y - item.y) < 23 && p.x + p.width > item.x && item.x + item.width > p.x)) continue;
-      visible.push(item);
-    }
-    this.ui.updateLabels(visible);
+    this.ui.updateLabels(items);
   }
 
   updateLabels() {
@@ -1470,27 +1469,16 @@ export class App {
       }
       const x = (v.x * 0.5 + 0.5) * innerWidth;
       const y = (-v.y * 0.5 + 0.5) * innerHeight;
-      if (x < 0 || x + rec.body.name.length * 14 + 22 > innerWidth) continue;
-      if (this.layers.get('uiInfo') && !this.ui.infoClosed && x < innerWidth*0.242 && y > innerHeight*0.21 && y < innerHeight*0.72) continue;
       items.push({
         id,
         name: rec.body.name, x, y,
-        visible: true,
-        opacity: isFocus ? 1 : (isMoon ? 0.78 : 0.82),
+        opacity: isFocus ? 1 : (isMoon ? 0.82 : 0.92),
         cls: isMoon ? 'moon' : id === 'earth' ? 'earth' : id === 'sun' ? 'sun' : t === 'dwarf' ? 'dwarf' : t === 'minor' ? 'minor' : t === 'comet' ? 'comet' : ''
       });
     }
     // 标签防重叠：按优先级（太阳→行星→矮行星→小行星→彗星→卫星）保留，焦点始终保留
     items.sort((a,b) => Number(b.id === this.focusId) - Number(a.id === this.focusId));
-    const placed = [];
-    const filtered = [];
-    for (const it of items) {
-      const isFocus = it.id === this.focusId;
-      if (!isFocus && placed.some(p => Math.abs(p.y - it.y) < 27 && Math.abs(p.x - it.x) < 84)) continue;
-      placed.push(it);
-      filtered.push(it);
-    }
-    this.ui.updateLabels(filtered);
+    this.ui.updateLabels(items);
   }
 
   /** 键盘 Enter：聚焦画面中心附近最近的天体（120 px 内） */
