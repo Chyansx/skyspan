@@ -33,7 +33,11 @@
   #explore-btn { font-size: 13px; padding: 0 5px }
   #brand::after { display: none }
   #identity { gap: 14px }
-  #refine-badge.show { display: none }
+  #refine-badge.show { position: absolute; left: 50%; top: 100%; width: 24%; height: 1px; background: var(--accent); font-size: 0; animation: waitMap 1.15s ease-in-out infinite alternate }
+  #refine-badge i { display: none }
+  @keyframes waitMap { from { transform: translateX(-170%) } to { transform: translateX(70%) } }
+  .surface #body-rail { padding: 3px 6px }
+  #map-controls button { padding: 0 8px }
   .surface #hud,#surface-tools { top: calc(var(--safe-t) + 65px) }
   .surface #hud { max-width: calc(100vw - 330px); padding: 9px 14px }
   #h-geo { white-space: normal }
@@ -90,6 +94,17 @@
   #h-geo { font-size: 11px; line-height: 1.5; text-wrap: balance }
   #surface-tools { top: auto; bottom: calc(var(--bottom) + var(--rail-h) + 16px); left: var(--left); right: var(--right); justify-content: space-between }
   #surface-tools button { padding: 0 10px }
+  .surface { --rail-h: 53px }
+  .surface #body-rail { bottom: calc(var(--bottom) + 6px); width: auto; max-width: calc(100% - var(--left) - var(--right)); padding: 1px 4px }
+  .surface #overview,.surface #all-bodies { min-width: 40px; width: 40px; font-size: 12px; margin: 0 }
+  .surface .portrait,.map-toggle::before { display: none }
+  .surface #map-controls { gap: 0; justify-content: space-evenly; flex: 1 }
+  #map-controls button { min-width: 38px; padding: 0 5px; color: #b8c0cd; font-size: 12px; gap: 2px }
+  #map-controls .map-toggle[aria-pressed=true] { color: var(--accent); text-decoration: underline; text-underline-offset: 6px }
+  #map-scale { display: none }
+  #map-controls [data-map="roads"] { display: none }
+  .surface #north-up { font-size: 0 }
+  #north-up svg { width: 24px; height: 24px }
   #view-tools { top: calc(var(--safe-t) + 56px); right: calc(var(--right) - 7px); transform: none; flex-direction: row; gap: 5px }
   #view-tools .tool-set { display: flex; gap: 1px; padding: 2px }
   #scale-progress { display: none }
@@ -171,6 +186,8 @@
   #ic-restore { font-size: 21px }
   #compact-action,#surface-tools button { min-height: 34px }
   #ic-restore strong { max-width: 24vw }
+  .surface #body-rail { bottom: calc(var(--bottom) + 4px); height: 44px }
+  .surface { --rail-h: 48px }
   #info-card.open,.surface #info-card.open { top: 54px; bottom: auto; max-height: calc(100% - 66px); width: 300px; z-index: 5 }
   .panel,#tl-pop,#detail-panel,#explore-panel { left: auto; bottom: 10px; top: auto; right: var(--right); max-height: calc(100% - 20px); width: min(375px,85vw) }
   #body-rail { bottom: calc(var(--bottom) + 2px); height: var(--rail-h) }

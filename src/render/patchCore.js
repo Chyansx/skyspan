@@ -2,7 +2,7 @@
 // 主线程分帧回退（stepPatchJob，budgetMs=7）与 Worker 离线整块计算（budgetMs=Infinity）共用同一份代码，
 // 保证两路输出逐像素一致。
 import { getLandPolygons, getIcePolygons, getLakePolygons } from '../data/coastlines.js';
-import { elevationColorLUT, landElevation, oceanDepth, landFineDetail, seafloorDetail } from '../core/terrain.js';
+import { elevationColorLUT, realElevation, landElevation, oceanDepth, landFineDetail, seafloorDetail } from '../core/terrain.js';
 import { rasterTypes } from './raster.js';
 
 export const PATCH_MAX_PX = 1800000;
@@ -13,7 +13,7 @@ const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Da
 export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q }) {
   const t0 = nowMs();
   const budget = PATCH_MAX_PX * (q < 0.99 ? 0.35 : 1);
-  const scale = Math.min(1.4, Math.sqrt(budget / Math.max(1, w * h)));
+  const scale = Math.min(1.05, Math.sqrt(budget / Math.max(1, w * h)));
   const pw = Math.max(4, Math.ceil(w * scale));
   const ph = Math.max(4, Math.ceil(h * scale));
 
@@ -58,7 +58,11 @@ export function stepPatchJob(j, budgetMs = 7) {
         const lonRaw = camLon + ((x + 0.5) / scale - screenW / 2) / s;
         const lon = ((lonRaw + 540) % 360) - 180;
         const tp = types[base + x];
-        if (tp === 2 || tp === 4) {
+        if (j.q < 0.99) {
+          // 预览也做双三次插值，否则双线性格网在山体阴影中会形成方格。
+          const h = realElevation(lon, laOk);
+          hs[base+x] = tp === 2 || tp === 4 ? 0 : tp === 0 ? Math.min(0,h) : Math.max(0,h);
+        } else if (tp === 2 || tp === 4) {
           hs[base + x] = 0;                       // 湖泊 / 浮冰架：海平面
         } else if (tp === 3) {
           const b = landElevation(lon, laOk);
@@ -88,6 +92,8 @@ export function stepPatchJob(j, budgetMs = 7) {
       const lat = camLat - ((y + 0.5) / scale - screenH / 2) / s;
       const laRad = lat * Math.PI / 180;
       const rowMpp = cellDeg * 111320 * Math.max(0.02, Math.cos(laRad));
+      const latMpp = cellDeg * 111320;
+      const exaggeration = 1.55 + 3.4 * Math.min(1, latMpp / 1600);
       const polar = Math.max(0, Math.min(1, (Math.abs(lat) - 66) / 12));
       const absLat = Math.abs(lat);
       // 雪线：低纬约 5500 m，随纬度升高按 110 m/° 下降（46° 约 3200 m、60° 约 1700 m）
@@ -104,7 +110,7 @@ export function stepPatchJob(j, budgetMs = 7) {
         const yu = hs[ym * pw + x], yd = hs[yp * pw + x];
         // 坡度（无量纲，m/m，x 向东、y 向南）
         const gx = (xr - xl) / (2 * rowMpp);
-        const gy = (yd - yu) / (2 * rowMpp);
+        const gy = (yd - yu) / (2 * latMpp);
         const slope = Math.sqrt(gx * gx + gy * gy);
         if (tp === 2) {
           cr = LAKE_R; cg = LAKE_G; cb = LAKE_B;
@@ -140,7 +146,7 @@ export function stepPatchJob(j, budgetMs = 7) {
           const lc = landLut[h <= 0 ? 0 : h >= 6400 ? 6400 : h | 0];
           cr = (lc >> 16) & 255; cg = (lc >> 8) & 255; cb = lc & 255;
           // 西北向照明 + 沟谷环境遮蔽（凹处压暗、山脊提亮）
-          const illum = -(gx + gy) * 1.15;
+          const illum = -(gx * 0.8 + gy * 0.6) * exaggeration;
           const curv = (xl + xr + yu + yd - 4 * h) / (4 * rowMpp);
           shade = 1 + Math.max(-0.44, Math.min(0.48, illum)) + Math.max(-0.15, Math.min(0.13, curv * 0.85));
           shade = Math.max(0.5, Math.min(1.42, shade));
@@ -174,7 +180,7 @@ export function stepPatchJob(j, budgetMs = 7) {
           const sc = seaLut[h >= 0 ? 0 : h <= -12000 ? 12000 : (-h) | 0];
           cr = (sc >> 16) & 255; cg = (sc >> 8) & 255; cb = sc & 255;
           // 海底地形阴影：极弱的方向光照，保留水深设色为主
-          shade = Math.max(0.84, Math.min(1.16, 1 - (gx + gy) * 0.32));
+          shade = Math.max(0.76, Math.min(1.24, 1 - (gx * 0.72 + gy * 0.55) * exaggeration * 0.55));
         }
         d[i] = cr * shade;
         d[i + 1] = cg * shade;

@@ -99,14 +99,15 @@ export function realElevation(lon, lat) {
   const g = grid();
   let fx = (lon - ELEV_LON0) / ELEV_DEG;
   let fy = (lat - ELEV_LAT0) / ELEV_DEG;
-  fx = Math.max(0, Math.min(ELEV_W - 1.0001, fx));
-  fy = Math.max(0, Math.min(ELEV_H - 1.0001, fy));
+  // 全球经度首尾相接，日期变更线两侧也使用相同的四列采样值。
+  if (fx < 0 || fx >= ELEV_W) fx = (fx % ELEV_W + ELEV_W) % ELEV_W;
+  fy = Math.max(0, Math.min(ELEV_H - 1, fy));
   const x0 = fx | 0, y0 = fy | 0;
   const tx = fx - x0, ty = fy - y0;
-  const xm = Math.max(0, x0 - 1), xp = Math.min(ELEV_W - 1, x0 + 2);
+  const xm = x0 === 0 ? ELEV_W - 1 : x0 - 1, xp = (x0 + 2) % ELEV_W;
   const ym = Math.max(0, y0 - 1), yp = Math.min(ELEV_H - 1, y0 + 2);
   const r0 = ym * ELEV_W, r1 = y0 * ELEV_W, r2 = (y0 + 1 < ELEV_H ? y0 + 1 : y0) * ELEV_W, r3 = yp * ELEV_W;
-  const x1 = x0 + 1 < ELEV_W ? x0 + 1 : x0;
+  const x1 = (x0 + 1) % ELEV_W;
   const c0 = CR(g[r0 + xm], g[r0 + x0], g[r0 + x1], g[r0 + xp], tx);
   const c1 = CR(g[r1 + xm], g[r1 + x0], g[r1 + x1], g[r1 + xp], tx);
   const c2 = CR(g[r2 + xm], g[r2 + x0], g[r2 + x1], g[r2 + xp], tx);
@@ -373,33 +374,21 @@ export function landFineDetail(lon, lat, base, mpp) {
   const mountain = Math.max(0, Math.min(1, (base - 250) / 2400));
   const amp = Math.min(1, 0.78 * rn + 0.34 * mountain);
   if (amp <= 0.02) return 0;
-  // 三个尺度，均按当前米/像素自适应（避免只有一个尺度导致「砂纸」或「糊块」）：
-  // 主尺度约 55 个屏幕像素（对应 3～15 km 山脊系统），中尺度 1/3.2，细尺度 1/10
-  const L1 = Math.max(2600, mpp * 55);
-  const L2 = Math.max(700, L1 / 3.2);
-  const L3 = Math.max(220, L2 / 3.2);
-  const f1 = 111000 / L1, f2 = 111000 / L2, f3 = 111000 / L3;
-  // 轻度域扭曲，打散规则噪声网格感
-  const wx = (valueNoise(lon * f1 * 0.6 + 3.7, lat * f1 * 0.6 + 8.3) - 0.5) * 1.6;
-  const wr = (valueNoise(lon * f1 * 0.45 + 11.1, lat * f1 * 0.45 + 4.9) - 0.5) * 1.3;
-  const n1 = fbm(lon * f1 + 17.3 + wx, lat * f1 + 41.7 + wx, 4);
-  const r1 = Math.pow(1 - Math.abs(2 * n1 - 1), 1.45);        // 脊状：山脊更锐利、沟谷更开阔
-  const n2 = fbm(lon * f2 + 5.1 + wr, lat * f2 + 9.9 - wr, 3);
-  const r2 = Math.pow(1 - Math.abs(2 * n2 - 1), 1.25);
-  const n3 = fbm(lon * f3 + 2.3, lat * f3 + 6.7, 2);
-  let h = (r1 - 0.52) * (14 + 300 * amp)
-        + (r2 - 0.52) * (6 + 130 * amp)
-        + (n3 - 0.5) * (3 + 58 * amp);
-  // 米级微起伏：按缩放逐级叠加（波长 80 m → 25 m → 8 m，振幅按波长等比衰减，保持坡度合理）；
-  // 仅在波长 ≥ 5 个屏幕像素时启用，远景不引入亚像素噪点；高倍（亚米~米/像素）下呈现岩石/积雪表面质感。
-  let Lm = L3, Am = 2.2 + 4.4 * amp;
-  for (let o = 0; o < 3; o++) {
-    Lm = Math.max(2.5, Lm / 3.2);
-    if (Lm < mpp * 5) break;
-    const fm = 111000 / Lm;
-    const nm = fbm(lon * fm + 19.3 + 3.1 * o, lat * fm + 51.1 + 7.7 * o, 2);
-    h += (Math.pow(1 - Math.abs(2 * nm - 1), 1.3) - 0.52) * Am;
-    Am *= 0.42;
+  // 波长固定在地球表面，缩放只淡入新细节，使山脊在预览、完整补丁和相邻窗口间对齐。
+  // 比纹素还小的频带不采样。旋转每层坐标，削弱格网方向的条纹。
+  let u = lon * 7.1, v = lat * 7.1;
+  let amplitude = 25 + 255 * amp;
+  let h = 0;
+  for (let wavelength = 15634; wavelength > 1 && wavelength > mpp * 1.7; wavelength *= 0.377) {
+    const t = Math.min(1, Math.max(0, (wavelength/mpp - 1.7) / 3.1));
+    const a = valueNoise(u + 17.3, v + 41.7);
+    const b = valueNoise(u * 1.9 + 5.3, v * 1.9 - 1.2);
+    const ridge = 1 - Math.abs((a * 1.5 + b * 0.5) - 1);
+    h += (ridge * ridge - 0.46) * amplitude * (t*t*(3-2*t));
+    const nextU = 2.12*u - 1.59*v + 11.3 + (b-0.5)*1.5;
+    v = 1.59*u + 2.12*v + 17.1 - (a-0.5)*1.5;
+    u = nextU;
+    amplitude *= 0.43;
   }
   return h;
 }
@@ -410,13 +399,14 @@ export function seafloorDetail(lon, lat, base, mpp) {
   const rn = Math.min(1, relief / 9000);
   const deep = Math.min(1, -base / 5000);
   const amp = Math.min(1, 0.35 + 0.45 * deep + 0.5 * rn);
-  const L1 = Math.max(2800, mpp * 60);
-  const L2 = Math.max(750, L1 / 3.2);
-  const f1 = 111000 / L1, f2 = 111000 / L2;
-  const n1 = fbm(lon * f1 + 71.1, lat * f1 + 23.7, 4);
-  const r1 = Math.pow(1 - Math.abs(2 * n1 - 1), 1.35);
-  const n2 = fbm(lon * f2 + 12.7, lat * f2 + 44.3, 2);
-  return (r1 - 0.55) * (40 + 170 * amp) + (n2 - 0.5) * (12 + 46 * amp);
+  let h = 0, amplitude = 44 + 158 * amp;
+  for (let len = 18300; len > 3 && len > mpp * 2; len *= 0.32) {
+    const f = 111000 / len;
+    const n = valueNoise(lon*f + 71.1, lat*f + 23.7);
+    h += (0.5 - Math.abs(2*n - 1)) * amplitude * Math.min(1, (len/mpp - 2) / 3);
+    amplitude *= 0.35;
+  }
+  return h;
 }
 
 /**
@@ -434,7 +424,7 @@ export function elevationDetail(lon, lat, land, base, oct = 5) {
 }
 
 /**
- * 程序化海拔（米）：返回 { elevation, land }
+ * 地表探针只读取格网或湖面估值，绘图所用的程序化纹理不改变读数。
  */
 export function elevationAt(lon, lat) {
   // 归一化经度到 [-180, 180)，避免窗口跨日界线时高程格网被夹到边缘
@@ -442,20 +432,21 @@ export function elevationAt(lon, lat) {
   lat = Math.max(-89.999, Math.min(89.999, lat));
   const t = surfaceType(lon, lat);
   if (t === 2) return { elevation: lakeSurfaceElevation(lon, lat), land: false, lake: true };
-  if (t === 0) return { elevation: oceanDepth(lon, lat), land: false };
-  return { elevation: landElevation(lon, lat), land: true };
+  const h = realElevation(lon, lat);
+  if (t === 0) return { elevation: Math.min(0, h), land: false };
+  return { elevation: h, land: true };
 }
 
 // 分层设色色标（海拔 m → rgb）
 const LAND_STOPS = [
-  [0,     [70, 132, 80]],
-  [250,   [104, 152, 88]],
-  [800,   [158, 164, 100]],
-  [1500,  [186, 158, 104]],
-  [2500,  [164, 130, 98]],
-  [3800,  [148, 126, 112]],
-  [5000,  [176, 162, 148]],
-  [6200,  [236, 240, 246]]
+  [0,     [86, 126, 113]],
+  [250,   [114, 149, 119]],
+  [800,   [166, 174, 126]],
+  [1500,  [196, 172, 131]],
+  [2500,  [182, 143, 111]],
+  [3800,  [151, 124, 107]],
+  [5000,  [180, 161, 143]],
+  [6200,  [227, 231, 238]]
 ];
 
 function gradient(stops, v) {
@@ -475,9 +466,9 @@ export function elevationColor(h, land) {
   if (!land) {
     const d = Math.min(1, Math.max(0, -h / 5800));
     return gradient([
-      [0,   [30, 88, 140]],   // 浅海
-      [0.35,[14, 58, 104]],
-      [1,   [5, 16, 40]]      // 深海
+      [0,   [54, 124, 154]],   // 浅海
+      [0.35,[22, 72, 110]],
+      [1,   [6, 24, 53]]      // 深海
     ], d);
   }
   return gradient(LAND_STOPS, h);
@@ -504,16 +495,8 @@ export function elevationColorLUT() {
   return _lut;
 }
 
-export function elevationLabel(h, lake = false) {
-  if (lake) return `湖面 ${Math.round(h)} m`;
-  if (h < 0) {
-    const d = -h;
-    return d > 3000 ? `深海 ${(d / 1000).toFixed(1)} km` : `浅海 ${Math.round(d)} m`;
-  }
-  if (h < 200) return `平原 ${Math.round(h)} m`;
-  if (h < 800) return `丘陵 ${Math.round(h)} m`;
-  if (h < 1800) return `高原 ${Math.round(h)} m`;
-  if (h < 3200) return `山地 ${Math.round(h)} m`;
-  if (h < 5000) return `高山 ${Math.round(h)} m`;
-  return `雪线 ${Math.round(h)} m`;
+export function elevationLabel(h, lake = false, land = h >= 0) {
+  const label = lake ? '湖面海拔' : land ? '海拔' : '水深';
+  const value = lake || land ? h : -h;
+  return `${label}约 ${Math.round(value)} m`;
 }

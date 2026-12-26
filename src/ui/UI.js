@@ -117,6 +117,11 @@ export class UI {
     this.library = new ViewLibrary(this.h, msg => this.toast(msg), () => this.closeTopPanel());
     this.bindPanels(root);
     this.bindNavigation(root);
+    const bounds = new ResizeObserver(() => {
+      this.bottomInset = innerHeight - Math.min(innerHeight,
+        ...[el('timeline'), el('body-rail')].map(n => n.offsetHeight ? n.getBoundingClientRect().top : innerHeight));
+    });
+    for (const id of ['ui-root','body-rail','timeline']) bounds.observe(el(id));
     el('day-back').onclick = () => this.h.onStepDays(-1);
     el('day-next').onclick = () => this.h.onStepDays(1);
 
@@ -194,16 +199,19 @@ export class UI {
 
     // 标签点击/键盘聚焦
     const labels = el('labels');
-    labels.addEventListener('click', (e) => {
+    const activateLabel = e => {
       const node = e.target.closest('.label');
-      if (node && node.dataset.id && this.h.onLabelClick) this.h.onLabelClick(node.dataset.id);
-    });
-    labels.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      const node = e.target.closest('.label');
-      if (node && node.dataset.id && this.h.onLabelClick) {
+      if (!node) return;
+      if (node.dataset.place) {
+        const item = this.items.find(i => i.name === node.dataset.place);
+        if (item) this.pick(item);
+      } else this.h.onLabelClick(node.dataset.id);
+    };
+    labels.addEventListener('click', activateLabel);
+    labels.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        this.h.onLabelClick(node.dataset.id);
+        activateLabel(e);
       }
     });
 
@@ -295,7 +303,8 @@ export class UI {
     root.addEventListener('click', e => {
       const btn = e.target.closest('button');
       if (!btn) return;
-      const { body, level, go, tab, place } = btn.dataset;
+      const { body, level, go, tab, place, map } = btn.dataset;
+      if (map) { this.h.onLayer(map, btn.getAttribute('aria-pressed') !== 'true'); return; }
       if (tab) { selectExploreTab(tab); return; }
       if (body || go || level) {
         this.closeTopPanel(false);
@@ -327,7 +336,7 @@ export class UI {
     };
     el('zoom-in').onclick = () => this.h.onZoom(1.45);
     el('zoom-out').onclick = () => this.h.onZoom(1 / 1.45);
-    el('recenter').onclick = () => this.h.onRecenter();
+    el('recenter').onclick = el('north-up').onclick = () => this.h.onRecenter();
     el('capture').onclick = () => this.h.onCapture();
     const full = el('full-screen');
     full.hidden = !document.fullscreenEnabled;
@@ -638,6 +647,21 @@ export class UI {
     el('h-target').hidden = target === level || target === '太阳' || surface;
   }
 
+  setMapScale(mpp, heading) {
+    if (this._mapHeading !== heading) {
+      this._mapHeading = heading;
+      el('north-up').firstElementChild.style.transform = 'rotate(' + heading + 'rad)';
+    }
+    if (this._scaleMpp === mpp) return;
+    this._scaleMpp = mpp;
+    const max = 86 * mpp;
+    const factor = 10 ** Math.floor(Math.log10(max));
+    const value = factor * (max >= factor*5 ? 5 : max >= factor*2 ? 2 : 1);
+    const scale = el('map-scale');
+    scale.style.setProperty('--scale-width', value / mpp + 'px');
+    scale.textContent = value >= 1000 ? value/1000 + ' km' : value + ' m';
+  }
+
   /** 地表细化状态指示（draft→full / 窗口重建 / 补丁计算中） */
   setRefine(on) {
     const b = el('refine-badge');
@@ -685,6 +709,8 @@ export class UI {
   setLayerChecked(id, on) {
     const cb = el('lp-body').querySelector(`input[data-layer="${id}"]`);
     if (cb) cb.checked = on;
+    const shortcut = el('map-controls').querySelector('[data-map="' + id + '"]');
+    shortcut?.setAttribute('aria-pressed', String(on));
   }
 
   // ---------- 信息卡 ----------
@@ -875,13 +901,14 @@ export class UI {
         node = document.createElement('div');
         node.className = 'label ' + (it.cls || '');
         node.dataset.id = it.id;
+        if (it.point) node.dataset.place = it.name;
         node.tabIndex = 0;
         node.setAttribute('role', 'button');
         node.innerHTML = `<i></i><span>${esc(it.name)}</span>`;
         layer.appendChild(node);
         this.labelEls.set(it.id, node);
       }
-      const onScreen = it.visible && it.x > -100 && it.x < innerWidth + 100 && it.y > -100 && it.y < innerHeight + 100;
+      const onScreen = it.visible && it.x > -40 && it.x < innerWidth - 22 && it.y > 30 && it.y < innerHeight - (this.bottomInset || 0) - 21;
       if (onScreen) {
         node.style.transform = `translate(${it.x.toFixed(1)}px, ${it.y.toFixed(1)}px)`;
         node.style.opacity = it.opacity ?? 0.9;

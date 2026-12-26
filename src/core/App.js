@@ -7,15 +7,15 @@ import { paintPortraits } from '../ui/bodyRail.js';
 import { AU, OBLIQUITY } from '../data/constants.js';
 import { BODY_BY_ID } from '../data/bodies.js';
 import { LAYERS, LayerManager } from '../data/layers.js';
-import { CITIES } from '../data/coastlines.js';
-import { julianDate, subsolarPoint, norm2pi } from './astro.js';
+import { CITIES, FEATURE_LABELS } from '../data/coastlines.js';
+import { julianDate, norm2pi } from './astro.js';
 import { earthQuat, earthQuatInv } from './orientation.js';
 import { helioPositionOf } from './ephemeris.js';
 import { elevationAt, elevationLabel, primeRelief } from './terrain.js';
 
 import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, portraitLayout, portraitPose } from './viewState.js';
 // 影响地球二维贴图内容的地表图层：仅这些图层切换时才需重建球面细节窗口
-const EARTH_LAYER_IDS = new Set(['coast', 'rivers', 'ice', 'roads', 'urban', 'graticule', 'elevation', 'dayNight', 'cities', 'places', 'clouds']);
+const EARTH_LAYER_IDS = new Set(['coast', 'rivers', 'ice', 'roads', 'urban', 'graticule', 'elevation', 'dayNight', 'clouds']);
 
 const REDUCE_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LEVELS = {
@@ -90,7 +90,6 @@ export class App {
     this._p2 = new THREE.Vector3(); this._d2 = new THREE.Vector3(); this._u2 = new THREE.Vector3();
     this._n1 = 1; this._f1 = 1; this._n2 = 1; this._f2 = 1;
     this._lv = new THREE.Vector3(); this._ltmp = new THREE.Vector3();
-    this._hudSolarJd = NaN; this._hudSolar = null;
 
     this.ui = new UI({
       bodies: this.solar.bodies,
@@ -517,7 +516,7 @@ export class App {
       else if (k === 'u') { this.shareView(); }
       else if (k === 'enter') {
         e.preventDefault();
-        if (this.earthBlend > 0.5) this.ui.restoreInfo && this.ui.restoreInfo();
+        if (this.earthBlend > 0.5) this.ui.restoreInfo();
         else this.focusCenter();
       }
       else if (k === 'c') {
@@ -606,20 +605,16 @@ export class App {
     if (c.zoom <= EXIT_ZOOM && this.earthBlend > 0.5) this.exitSurface();
   }
 
-  /** 将当前 surf.zoom 乘以 ratio，并按光标锚点保持锚点下地面不动（仅近正俯视） */
+  /** 将当前 surf.zoom 乘以 ratio，并按光标锚点在屏幕中心的切平面上补偿位移 */
   applyGlobeZoomRatio(ratio, px = null, py = null) {
     const c = this.surf;
     const z0 = c.zoom;
     const z1 = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z0 * ratio));
     if (z1 === z0) return;
-    if (c.tilt < 0.02 && px != null && py != null) {
+    if (px != null && py != null) {
       const alt0 = Math.max(30, GLOBE_K / z0 - SHELL);
-      const mpp = 2 * alt0 * Math.tan(24 * DEG) / innerHeight;
-      const dLat = -(py - innerHeight / 2) * mpp / 111320;
-      const dLon = (px - innerWidth / 2) * mpp / (111320 * Math.max(0.05, Math.cos(c.lat * DEG)));
-      const keep = 1 - (z0 / z1);     // 放大后光标处偏移按比例缩小，保持光标下的地面点不动
-      c.lat += dLat * keep;
-      c.lon += dLon * keep;
+      const scale = 1 - z0 / z1;
+      this.shiftGround((innerWidth / 2 - px)*scale, (innerHeight / 2 - py)*scale, alt0);
     }
     c.zoom = z1;
     c.trace = null;
@@ -637,12 +632,21 @@ export class App {
     const c = this.surf;
     c.zoomTarget = null;
     const alt = Math.max(30, GLOBE_K / c.zoom - SHELL);
-    const tiltK = 1 + 1.1 * Math.sin(this.surf.tilt);
-    const mpp = 2 * alt * Math.tan(24 * DEG) / innerHeight * tiltK;
-    c.lat += dy * mpp / 111320;
-    c.lon -= dx * mpp / (111320 * Math.max(0.05, Math.cos(c.lat * DEG)));
+    this.shiftGround(dx, dy, alt);
     this.clampSurf();
     c.trace = null;
+  }
+
+  // 在屏幕中心的地面切平面上换算拖拽量，与相机 heading、tilt 共用东西/南北基向量。
+  shiftGround(dx, dy, alt) {
+    const c = this.surf;
+    const ct = Math.cos(c.tilt);
+    const mpp = 2 * alt * Math.tan(24 * DEG) / (innerHeight * ct);
+    const dxm = -dx * mpp, dym = dy * mpp / ct;
+    const ca = Math.cos(c.heading), sa = Math.sin(c.heading);
+    const metersPerDeg = DEG * (EARTH_R + SHELL);
+    c.lon += (dxm * ca - dym * sa) / (metersPerDeg * Math.cos(c.lat * DEG));
+    c.lat += (dxm * sa + dym * ca) / metersPerDeg;
   }
 
   /** 近地飞行：经纬最短路径 + 缩放对数插值（含大跨度缩放时的拉远弧线） */
@@ -1110,7 +1114,7 @@ export class App {
     const lon = Math.atan2(-hit.z, hit.x) / DEG;
     const info = elevationAt(lon, lat);
     const lonN = ((lon + 540) % 360) - 180;
-    const text = `${elevationLabel(info.elevation, info.lake)} · ${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lonN).toFixed(2)}°${lonN >= 0 ? 'E' : 'W'}`;
+    const text = `${elevationLabel(info.elevation, info.lake, info.land)} · ${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lonN).toFixed(2)}°${lonN >= 0 ? 'E' : 'W'}`;
     const pinned = !!this.probePin;
     this.probe = { lon: lonN, lat, ...info, pinned };
     this.ui.setProbe({ text, x: px, y: py, pinned, px, py });
@@ -1283,20 +1287,15 @@ export class App {
     if (surface) {
       const c = this.surf;
       const alt = Math.max(30, GLOBE_K / c.zoom - SHELL);
-      const mpp = 2 * alt * Math.tan(24 * Math.PI / 180) / innerHeight;
+      const mpp = 2 * alt * Math.tan(24 * DEG) / (innerHeight * Math.cos(c.tilt));
       mppSurf = mpp;
+      this.ui.setMapScale(mpp, c.heading);
       const lonNorm = wrapLongitude(c.lon);
       const mppTxt = mpp >= 1000 ? `${(mpp / 1000).toFixed(mpp >= 10000 ? 0 : 1)} km/px` : `${mpp.toFixed(mpp >= 10 ? 0 : 1)} m/px`;
       // 当地视太阳时 + 太阳高度角（真实时刻）
       let solar = '';
       if (this.jd != null) {
-        let cached = this._hudSolarJd === this.jd ? this._hudSolar : null;
-        if (!cached) {
-          const earthV = helioPositionOf('earth', this.jd);
-          if (earthV) cached = this._hudSolar = { ss: subsolarPoint({ x: -earthV.x, y: -earthV.y, z: -earthV.z }, this.jd) };
-          this._hudSolarJd = this.jd;
-        }
-        const ss = cached && cached.ss;
+        const ss = this.earth.solarState(this.jd);
         if (ss) {
           let dh = ((lonNorm - ss.lon) / 15 + 12) % 24;
           if (dh < 0) dh += 24;
@@ -1378,7 +1377,46 @@ export class App {
     return `月相 ${names}（照亮 ${Math.round(k * 100)}%）`;
   }
 
+  // 细节网格上的文字会在倾斜或高纬度时变形。标注直接投影到屏幕，
+  // 以地平线剔除背面，按距视野中心的距离避让，并复用天体标签的键盘与指针事件。
+  updateSurfaceLabels() {
+    const cities = this.layers.get('cities'), places = this.layers.get('places');
+    if (!cities && !places) { this.ui.updateLabels([]); return; }
+    const { camera, sceneShift } = this.solar;
+    const center = this._ltmp.copy(this.solar.bodies.get('earth').root.position).sub(sceneShift);
+    const q = earthQuat(this.jd);
+    const R = EARTH_R + SHELL;
+    const items = [];
+    for (const group of [CITIES, FEATURE_LABELS]) {
+      const city = group === CITIES;
+      if (city ? !cities : !places) continue;
+      for (const point of group) {
+        const p = dirEarth(point.lon, point.lat, this._lv).applyQuaternion(q);
+        if (p.dot(center) > -R) continue;
+        p.multiplyScalar(R).add(center).project(camera);
+        if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1) continue;
+        const x = (1 + p.x) * innerWidth / 2;
+        const y = (1 - p.y) * innerHeight / 2;
+        const width = point.name.length * 14 + 22;
+        if (x + width > innerWidth - 4 || y < 50 || y > innerHeight - (this.ui.bottomInset || 0) - (innerWidth <= 720 ? 69 : 20)) continue;
+        items.push({
+          id: (city ? 'city:' : 'place:') + point.name, name: point.name, x, y, width,
+          distance: Math.hypot(p.x * camera.aspect, p.y), visible: true,
+          cls: city ? 'city' : 'geography', point: true
+        });
+      }
+    }
+    items.sort((a,b) => a.distance - b.distance);
+    const visible = [];
+    for (const item of items) {
+      if (visible.some(p => Math.abs(p.y - item.y) < 23 && p.x + p.width > item.x && item.x + item.width > p.x)) continue;
+      visible.push(item);
+    }
+    this.ui.updateLabels(visible);
+  }
+
   updateLabels() {
+    if (this.surfBlend > 0.995 && this.earthBlend) { this.updateSurfaceLabels(); return; }
     if (this.surfBlend > 0.002 || this.earthBlend > 0.5 || !this.layers.get('bodyLabels')) { this.ui.updateLabels([]); return; }
     const cam = this.solar.camera;
     const items = [];

@@ -2,7 +2,7 @@
 // 数据：Natural Earth 1:10m 陆地/湖泊/河流/冰川/建成区/公路 + 0.1° 全球高程/水深格网（Mapzen/AWS Terrain Tiles 重采样，真实数据内嵌）
 // 等距圆柱投影（Equirectangular）；海拔世界图/视图补丁、云层、晨昏线为缓存图层。
 // 多边形掩膜用扫描线光栅化（raster.js），避免 Canvas2D 大面积 evenodd 填充在软件光栅化下的秒级开销。
-import { getLandPolygons, getLakePolygons, getRivers, decodeNightCities, getIcePolygons, getUrbanPolygons, getRoads, CITIES, FEATURE_LABELS } from '../data/coastlines.js';
+import { getLandPolygons, getLakePolygons, getRivers, decodeNightCities, getIcePolygons, getUrbanPolygons, getRoads } from '../data/coastlines.js';
 
 /** 多边形包围盒（按对象缓存，避免每帧重复扫描顶点） */
 function polyBBox(poly) {
@@ -16,7 +16,7 @@ function polyBBox(poly) {
   }
   return (poly._bb = [mnLon, mxLon, mnLat, mxLat]);
 }
-import { elevationAt, elevationLabel, elevationColorLUT, elevationWorldFast } from '../core/terrain.js';
+import { elevGrid, elevationAt, elevationLabel, elevationColorLUT, elevationWorldFast } from '../core/terrain.js';
 import { rasterTypes } from './raster.js';
 import { createPatchJob, stepPatchJob } from './patchCore.js';
 import { subsolarPoint } from '../core/astro.js';
@@ -25,7 +25,6 @@ import { mulberry32 } from '../core/astro.js';
 
 const WORLD_W = 2048, WORLD_H = 1024;   // 世界缓存图层分辨率
 const DN_W = 1024, DN_H = 512;          // 晨昏线缓存分辨率（0.35°/px，暮光过渡更平滑）
-const MAJOR_CITIES = ['北京', '纽约', '伦敦', '东京', '巴黎', '悉尼', '开罗', '莫斯科'];
 const ELEV_VIEW_ZOOM = 4.2;    // 缩放超过此值时改用「视图自适应」高程渲染（避免放大世界缓存造成模糊）
 const nowMsLocal = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -53,11 +52,10 @@ export class EarthMap {
     this._elevMeta = null;           // { baseKey, q, lon, lat, zoom, scale, pw, ph, ms }
     this._worldTypes = null;         // 世界栅格类型图缓存（0 海洋 / 1 陆地 / 2 湖泊 / 3 冰川 / 4 浮冰架）
     this._patchAlt = null;           // 备用画布（后台绘制，完成后交换）
-    this._hsBuf = null;
     this._patchDirty = false;        // 新补丁完成通知（EarthDetail 合成窗口纹理后清除）
     this._dnBuiltAt = -1e9;
     // 补丁 Worker：可用时整块异步计算（主线程零占用），不可用/失败回退主线程分帧
-    this._worker = null; this._workerReady = false; this._workerBroken = false;
+    this._worker = null; this._workerBroken = false;
     this._wjob = null; this._wseq = 0;
     if (!this.offscreen) this.resize();
   }
@@ -407,6 +405,7 @@ export class EarthMap {
   // ---------- 主渲染 ----------
 
   render() {
+    this._patchDirty = false;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
@@ -422,13 +421,8 @@ export class EarthMap {
     ctx.fillRect(0, 0, this.w, this.h);
 
     if (this.layer('elevation')) {
-      if (this.cam.zoom >= ELEV_VIEW_ZOOM) {
-        // 低分辨率世界图兜底 + 高精度视图补丁叠加
-        this.drawWorldLayer(ctx, this.buildElevationWorld(), 0.86);
-        this.drawElevationView(ctx);
-      } else {
-        this.drawWorldLayer(ctx, this.buildElevationWorld(), 0.86);
-      }
+      this.drawWorldLayer(ctx, this.buildElevationWorld(), 1);
+      if (this.patchEnabled) this.drawElevationView(ctx);
     }
     if (this.layer('graticule')) this.drawGraticule(ctx);
     if (this.layer('coast')) this.drawLand(ctx);
@@ -447,8 +441,6 @@ export class EarthMap {
     // 人造地物（路网/建成区）绘制在晨昏线遮罩之后：夜面以自发光色呈现，昼面呈自然色
     if (this.layer('roads')) this.drawRoads(ctx);
     if (this.layer('urban')) this.drawUrban(ctx);
-    if (this.layer('places')) this.drawLabels(ctx);
-    if (this.layer('cities')) this.drawCities(ctx);
     this.drawCursorElevation(ctx);
 
     ctx.globalAlpha = 1;
@@ -460,131 +452,110 @@ export class EarthMap {
     return `${this.cam.lon.toFixed(5)}|${this.cam.lat.toFixed(5)}|${this.cam.zoom.toFixed(5)}|${this.w}x${this.h}`;
   }
 
-  /** 是否需要（升级）补丁：期望档位 vs 当前显示/正在构建 */
+  get patchEnabled() {
+    return this.layer('elevation') && this.cam.zoom >= ELEV_VIEW_ZOOM;
+  }
+
+  // 一次只计算一个窗口。平移过程中不向 Worker 堆积过期任务；
+  // 上一块结束后直接取最新位置，关闭高程或回到远景时不再申请补丁。
   patchNeedsUpgrade() {
-    const baseKey = this.patchBaseKey();
-    const q = this.quality >= 0.99 ? 1 : 0.35;
+    if (!this.patchEnabled || this._job || this._wjob) return false;
     const meta = this._elevMeta;
-    if (meta && meta.baseKey === baseKey && meta.q >= q - 0.01) return false;
-    const wantQ = (meta && meta.baseKey === baseKey) ? q : 0.35;
-    const j = this._job;
-    if (j && j.baseKey === baseKey && j.q === wantQ) return false;
-    const wj = this._wjob;
-    if (wj && wj.baseKey === baseKey && wj.q === wantQ) return false;
-    return true;
+    return !meta || meta.baseKey !== this.patchBaseKey() || meta.q < this.quality;
   }
 
-  /** 启动补丁任务：优先 Worker（整块异步）；否则主线程分帧（stepPatch） */
-  startJob(baseKey, q) {
-    if (!this._workerBroken && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof ImageBitmap !== 'undefined') {
-      if (this.startWorkerJob(baseKey, q)) return;
-    }
-    this.startPatchJob(baseKey, q);
+  get patchReady() {
+    return this._patchDirty || this.patchNeedsUpgrade();
   }
 
-  startWorkerJob(baseKey, q) {
-    try {
-      if (!this._worker) {
-        const w = new Worker(new URL('./patchWorker.js', import.meta.url), { type: 'module' });
-        w.onmessage = (e) => this._onWorkerMsg(e.data || {});
-        w.onerror = () => { this._workerBroken = true; try { w.terminate(); } catch {} this._worker = null; this._wjob = null; };
-        this._worker = w;
-        w.postMessage({ type: 'init', elevUrl: new URL('data/elevation.bin', document.baseURI).href });
-      }
-      const id = ++this._wseq;
-      this._wjob = { id, baseKey, q, lon: this.cam.lon, lat: this.cam.lat, zoom: this.cam.zoom, t0: nowMsLocal() };
-      this._worker.postMessage({ id, baseKey, q, lon: this.cam.lon, lat: this.cam.lat, zoom: this.cam.zoom, pxPerRad: this.pxPerRad, w: this.w, h: this.h });
-      return true;
-    } catch {
-      this._workerBroken = true;
-      if (this._worker) { try { this._worker.terminate(); } catch {} }
-      this._worker = null; this._wjob = null;
-      return false;
-    }
+  get patchBusy() {
+    return this.patchEnabled && !!(this._job || this._wjob || this.patchReady);
   }
 
-  _onWorkerMsg(m) {
-    const wj = this._wjob;
-    if (!m.ok) { this._workerBroken = true; this._wjob = null; return; }
-    // 丢弃过期结果（窗口/缩放已变化）
-    if (!wj || m.id !== wj.id) { if (m.bitmap && m.bitmap.close) m.bitmap.close(); return; }
-    this._wjob = null;
-    const old = this._elevPatch;
-    this._elevPatch = m.bitmap;
-    if (old && typeof old.close === 'function') old.close();
-    this._elevMeta = {
-      key: `${m.baseKey}|q${m.q}`, baseKey: m.baseKey, q: m.q,
-      lon: m.lon, lat: m.lat, zoom: m.zoom, scale: m.scale, pw: m.pw, ph: m.ph,
-      ms: m.ms
+  startJob() {
+    const baseKey = this.patchBaseKey();
+    const q = this._elevMeta?.baseKey === baseKey ? this.quality : 0.35;
+    const job = {
+      baseKey, q, lon: this.cam.lon, lat: this.cam.lat, zoom: this.cam.zoom,
+      pxPerRad: this.pxPerRad, w: this.w, h: this.h
     };
+    if (!this._workerBroken && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof ImageBitmap !== 'undefined') {
+      try {
+        if (!this._worker) {
+          const w = this._worker = new Worker(new URL('./patchWorker.js', import.meta.url), { type: 'module' });
+          w.onerror = w.onmessageerror = () => this.workerFailed();
+          w.onmessage = ({ data }) => {
+            const current = this._wjob;
+            if (!data.ok || !current || data.id !== current.id) {
+              data.bitmap?.close();
+              this.workerFailed();
+              return;
+            }
+            this._wjob = null;
+            this.finishPatch(current, data.bitmap, data.ms);
+          };
+          // 共享已经验证过的同一版格网，离线或网络中断时也无需第二次请求。
+          const grid = elevGrid().slice();
+          w.postMessage({ grid }, [grid.buffer]);
+        }
+        this._wjob = { ...job, id: ++this._wseq };
+        this._worker.postMessage(this._wjob);
+        return;
+      } catch { this.workerFailed(); }
+    }
+    this._job = { ...createPatchJob(job), baseKey };
+  }
+
+  workerFailed() {
+    this._worker?.terminate();
+    this._worker = this._wjob = null;
+    this._workerBroken = true;
+  }
+
+  finishPatch(job, image, ms) {
+    if (!this.patchEnabled || this.patchBaseKey() !== job.baseKey) {
+      image.close?.();
+      return;
+    }
+    const old = this._elevPatch;
+    if (old?.close) old.close();
+    else this._patchAlt = old;
+    this._elevPatch = image;
+    const {baseKey, q, lon, lat, zoom, pxPerRad, w, h} = job;
+    this._elevMeta = {baseKey, q, lon, lat, zoom, pxPerRad, w, h, ms};
     this._patchDirty = true;
   }
 
-  consumePatchDirty() { const d = this._patchDirty; this._patchDirty = false; return d; }
-
   drawElevationView(ctx) {
-    const baseKey = this.patchBaseKey();
-    const qDes = this.quality >= 0.99 ? 1 : 0.35;
-    const meta = this._elevMeta;
-    const satisfied = meta && meta.baseKey === baseKey && meta.q >= qDes - 0.01;
-    if (!satisfied) {
-      // 新窗口首次先给 draft 档（快速出图），静止后再升级 full 档
-      const wantQ = (meta && meta.baseKey === baseKey) ? qDes : 0.35;
-      const j = this._job, wj = this._wjob;
-      const have = (j && j.baseKey === baseKey && j.q === wantQ) || (wj && wj.baseKey === baseKey && wj.q === wantQ);
-      if (!have) this.startJob(baseKey, wantQ);
-    }
+    if (this.patchNeedsUpgrade()) this.startJob();
     const m = this._elevMeta;
     if (!m || !this._elevPatch) return;
+    // 跨窗口重用上一个补丁时，同时变换中心、比例和跨日界线的经度差。
+    const ratio = this.pxPerRad / m.pxPerRad;
+    if (ratio < 0.4 || ratio > 2.5) return;
     const s = this.pxPerRad * Math.PI / 180;
-    const dx = (m.lon - this.cam.lon) * s * m.scale;
-    const dy = (this.cam.lat - m.lat) * s * m.scale;
-    ctx.globalAlpha = this.opacity * 0.86;
+    const w = m.w * ratio, h = m.h * ratio;
+    const dx = ((m.lon - this.cam.lon + 540) % 360 - 180) * s + (this.w - w) / 2;
+    const dy = (this.cam.lat - m.lat) * s + (this.h - h) / 2;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this._elevPatch, dx, dy, m.pw / m.scale, m.ph / m.scale);
-    ctx.globalAlpha = this.opacity;
+    ctx.drawImage(this._elevPatch, dx, dy, w, h);
   }
 
-  /** 建立主线程补丁任务（回退路径）：共用 patchCore 的扫描线与逐像素计算 */
-  startPatchJob(baseKey, q) {
-    const now = nowMsLocal();
-    const job = createPatchJob({
-      lon: this.cam.lon, lat: this.cam.lat, zoom: this.cam.zoom,
-      pxPerRad: this.pxPerRad, w: this.w, h: this.h, q
-    });
-    job.baseKey = baseKey;
-    let alt = this._patchAlt;
-    if (!alt) alt = this._patchAlt = document.createElement('canvas');
-    alt.width = job.pw; alt.height = job.ph;
-    const pc = alt.getContext('2d');
-    const img = pc.createImageData(job.pw, job.ph);
-    job.img = img;
-    job.alt = alt; job.pc = pc; job.t0 = now;
-    this._job = job;
-  }
-
-  /** 每帧推进主线程补丁任务（App.loop 调用）；全部完成后交换补丁并置脏 */
+  /** 无 Worker 时按帧推进同一套计算，目标已改变则立刻放弃过期行。 */
   stepPatch(budgetMs = 7) {
     const j = this._job;
     if (!j) return;
-    const done = stepPatchJob(j, budgetMs);
-    if (done) {
-      j.pc.putImageData(j.img, 0, 0);
-      const old = this._elevPatch;
-      this._elevPatch = j.alt;
-      this._patchAlt = old;
-      this._elevMeta = {
-        key: `${j.baseKey}|q${j.q}`, baseKey: j.baseKey, q: j.q,
-        lon: j.lon, lat: j.lat, zoom: j.zoom, scale: j.scale, pw: j.pw, ph: j.ph,
-        ms: nowMsLocal() - j.t0
-      };
-      this._job = null;
-      this._patchDirty = true;
-    }
+    if (!this.patchEnabled || this.patchBaseKey() !== j.baseKey) { this._job = null; return; }
+    if (!stepPatchJob(j, budgetMs)) return;
+    const cv = this._patchAlt || document.createElement('canvas');
+    cv.width = j.pw;
+    cv.height = j.ph;
+    cv.getContext('2d').putImageData(new ImageData(j.img.data, j.pw, j.ph), 0, 0);
+    this._job = null;
+    this.finishPatch(j, cv, nowMsLocal() - j.t0);
   }
 
-  /** 真实河流（Natural Earth 1:10m 中心线）：按缩放自适应线宽与透明度，高倍下可见真实河曲 */
   drawRivers(ctx) {
     const z = this.cam.zoom;
     const s = this.pxPerRad * Math.PI / 180;
@@ -628,7 +599,7 @@ export class EarthMap {
     if (this.layer('elevation')) return;
     const z = this.cam.zoom;
     const s = this.pxPerRad * Math.PI / 180;
-    const halfLon = (this.w / 2) / s + 180;
+    const halfLon = (this.w / 2) / s + 0.5;
     const latTop = this.cam.lat + (this.h / 2) / s + 0.5;
     const latBot = this.cam.lat - (this.h / 2) / s - 0.5;
     const minScr = z < 4 ? 0.6 : 0.25;
@@ -722,7 +693,7 @@ export class EarthMap {
   /** 城市建成区（Natural Earth 1:10m）：夜面暖色灯光面，昼面浅灰建成区覆盖；随缩放淡入 */
   drawUrban(ctx) {
     const z = this.cam.zoom;
-    if (z < 5) return;
+    if (z <= 5) return;
     const s = this.pxPerRad * Math.PI / 180;
     const halfLon = (this.w / 2) / s + 180;
     const latTop = this.cam.lat + (this.h / 2) / s + 0.5;
@@ -892,76 +863,14 @@ export class EarthMap {
     ctx.stroke();
   }
 
-  drawLabels(ctx) {
-    const z = this.cam.zoom;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (const f of FEATURE_LABELS) {
-      const [x, y] = this.project(f.lon, f.lat);
-      if (x < -80 || x > this.w + 80 || y < -30 || y > this.h + 30) continue;
-      if (f.type === 'feature' && z < 4) continue;
-      const isOcean = f.type === 'ocean';
-      const px = isOcean ? Math.min(24, 11 + z * 2.2) : f.type === 'feature' ? Math.min(13, 9 + z * 0.6) : Math.min(20, 11 + z * 1.6);
-      ctx.font = isOcean
-        ? `italic 500 ${px}px "PingFang SC","Microsoft YaHei",sans-serif`
-        : `${f.type === 'feature' ? 400 : 600} ${px}px "PingFang SC","Microsoft YaHei",sans-serif`;
-      ctx.fillStyle = isOcean
-        ? 'rgba(120,175,230,0.62)'
-        : f.type === 'feature'
-          ? 'rgba(200,214,196,0.62)'
-          : 'rgba(206,232,214,0.80)';
-      // 文字描边提高可读性
-      if (!isOcean) {
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(4,10,18,0.45)';
-        ctx.strokeText(f.name, x, y);
-      }
-      ctx.fillText(f.name, x, y);
-    }
-  }
-
-  drawCities(ctx) {
-    const z = this.cam.zoom;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const showAll = z > 5.5;
-    const labelSize = Math.min(14, 10 + Math.log10(Math.max(1, z)) * 2.2);
-    for (const c of CITIES) {
-      const [x, y] = this.project(c.lon, c.lat);
-      if (x < -60 || x > this.w + 60 || y < -30 || y > this.h + 30) continue;
-      const major = MAJOR_CITIES.includes(c.name);
-      if (!showAll && !major) continue;
-      if (z < 1.2 && !major) continue;
-
-      // 光点
-      const r = major ? 3.4 : 2.4;
-      const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 4);
-      glow.addColorStop(0, 'rgba(255,208,120,0.55)');
-      glow.addColorStop(1, 'rgba(255,208,120,0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath(); ctx.arc(x, y, r * 4, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffd77a'; ctx.fill();
-
-      if (z > 3.2 || major) {
-        ctx.font = `500 ${labelSize}px "PingFang SC","Microsoft YaHei",sans-serif`;
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(4,10,18,0.6)';
-        ctx.strokeText(c.name, x + 7, y - 1);
-        ctx.fillStyle = major ? 'rgba(255,236,196,0.95)' : 'rgba(255,226,180,0.85)';
-        ctx.fillText(c.name, x + 7, y - 1);
-      }
-    }
-  }
-
   /** 鼠标位置海拔 / 坐标读数 */
   drawCursorElevation(ctx) {
     if (!this.mouse || !this.layer('elevation')) return;
     const [lon, lat] = this.unproject(this.mouse.x, this.mouse.y);
     if (lat < -90 || lat > 90) return;
     const lonN = ((lon + 540) % 360) - 180;
-    const { elevation, lake } = elevationAt(lonN, lat);
-    const text = `${elevationLabel(elevation, lake)} · ${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lonN).toFixed(2)}°${lonN >= 0 ? 'E' : 'W'}`;
+    const { elevation, lake, land } = elevationAt(lonN, lat);
+    const text = `${elevationLabel(elevation, lake, land)} · ${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lonN).toFixed(2)}°${lonN >= 0 ? 'E' : 'W'}`;
     ctx.font = '11px ui-monospace,SFMono-Regular,Menlo,monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';

@@ -16,6 +16,17 @@ export function bodyRail() {
       <span class="portrait">${ICONS.orbit}</span><span>全景</span>
     </button>
     <div id="rail-scroll">${items}</div>
+    <div id="map-controls" role="group" aria-label="地表图层">
+      <button type="button" id="north-up" title="正北俯视 (F)" aria-label="正北俯视">
+        <svg viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor">
+          <circle cx="14" cy="14" r="12.5" opacity=".56"/>
+          <path d="M14 4 10 16 14 14 18 16Z" fill="currentColor"/><path d="M14 24 10 16 14 14 18 16Z"/>
+        </svg>北
+      </button>
+      <div id="map-scale" title="画面中心的水平距离"></div>
+      ${[['elevation','地形'],['cities','城市'],['places','地名'],['roads','公路'],['dayNight','昼夜']].map(([id,name]) =>
+        `<button type="button" class="map-toggle" data-map="${id}">${name}</button>`).join('')}
+    </div>
     <button type="button" id="all-bodies" class="body-choice" aria-controls="explore-panel" title="浏览全部天体">
       <span class="portrait">${ICONS.menu}</span><span>全部</span>
     </button>

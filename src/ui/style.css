@@ -206,6 +206,26 @@ button[aria-expanded=true] { color: var(--accent) }
 #overview::after,#all-bodies::before { content: ''; position: absolute; top: 28%; right: -5px; height: 44%; width: 1px; background: var(--stroke) }
 #all-bodies::before { left: -5px }
 
+/* 地表状态把天体缩略图换成当地可用的图层开关，保留全景和目录入口。 */
+#map-controls,.surface #rail-scroll { display: none }
+.surface #body-rail {
+  height: auto; padding: 4px 12px; background: var(--float); border-radius: 8px;
+  backdrop-filter: blur(12px); bottom: calc(var(--bottom) + 16px);
+}
+.surface #map-controls { display: flex; align-items: center; gap: 4px }
+#map-controls button { min-height: 42px; padding: 0 12px; gap: 7px; font-size: 13px; color: var(--muted); border-radius: 5px }
+#map-controls button:hover { background: var(--hover) }
+.map-toggle::before { content: ''; width: 5px; height: 5px; border: 1px solid currentColor; border-radius: 50% }
+#map-controls .map-toggle[aria-pressed=true] { color: var(--text) }
+.map-toggle[aria-pressed=true]::before { background: var(--accent); border-color: var(--accent) }
+#map-scale { width: 97px; text-align: center; color: var(--dim); font: 12px var(--mono); white-space: nowrap }
+#map-scale::after { content: ''; display: block; margin: 3px auto 0; height: 4px; width: var(--scale-width); border: 1px solid currentColor; border-top: 0 }
+.surface .body-choice { flex-direction: row; height: 42px; gap: 5px; min-width: 62px }
+.surface .portrait { width: 20px; height: 20px }
+.surface .portrait svg { width: 20px; height: 20px }
+.surface { --rail-h: 64px }
+.surface.off-uiLevels { --rail-h: 0px }
+
 /* 时间轴 */
 #timeline {
   position: absolute; bottom: 0; width: 100%; height: var(--bottom); z-index: 4; pointer-events: auto;

@@ -39,6 +39,37 @@ export function earthFrame(lonDeg, latDeg, quat, out) {
   return out;
 }
 
+// 把球面足迹换算为等距圆柱纹理的经纬度边界。跨过任一极点就覆盖全部经度，
+// 纬度只须包住这一侧的球冠；在日界线附近使用以当前窗口为中心的经度。
+export function surfaceWindow(cov, st) {
+  const lat = cov.nadLat, lon = cov.nadLon;
+  const latitudeSpan = cov.dLat ?? cov.delta / DEG;
+  const cap = Math.abs(lat) + latitudeSpan >= 89.99;
+  const longitudeSpan = cap ? 180 : cov.dLon ??
+    Math.asin(Math.min(1, Math.sin(cov.delta) / Math.cos(lat * DEG))) / DEG;
+  const latMin = Math.max(-90, lat - latitudeSpan * WIN_MARGIN);
+  const latMax = Math.min(90, lat + latitudeSpan * WIN_MARGIN);
+  const half = Math.min(180, longitudeSpan * WIN_MARGIN);
+  const degLon = 2 * half, degLat = latMax - latMin;
+  const density = st.h * (EARTH_R + SHELL) * DEG / (2 * st.alt * Math.tan(FOV_HALF));
+  const target = Math.min(density * 1.2, MAX_TEX / Math.max(degLon, degLat));
+  const tw = Math.min(MAX_TEX, Math.max(2, Math.round(degLon * target)));
+  const th = Math.min(MAX_TEX, Math.max(2, Math.round(degLat * target)));
+  return {
+    lonMin: lon - half, lonMax: lon + half, latMin, latMax, degLon, degLat, tw, th,
+    cLon: lon, cLat: (latMin + latMax) / 2, pxPerDeg: Math.min(tw/degLon, th/degLat),
+    south: Math.max(-90, lat - latitudeSpan), north: Math.min(90, lat + latitudeSpan), longitudeSpan
+  };
+}
+
+export function windowCovers(current, next, moving) {
+  if (!current || current.latMax < next.north || current.latMin > next.south) return false;
+  const off = Math.abs(((next.cLon - current.cLon + 540) % 360) - 180);
+  if (current.degLon < 360 && off + next.longitudeSpan > current.degLon / 2) return false;
+  const ratio = current.pxPerDeg / next.pxPerDeg;
+  return ratio >= (moving ? 0.64 : 0.91) && ratio <= 1.5;
+}
+
 export class EarthDetail {
   constructor(layers) {
     this.layers = layers;
@@ -72,7 +103,6 @@ export class EarthDetail {
     this.group.visible = false;
 
     this.win = null;                 // 当前纹理窗口（经纬度范围 + 尺寸）
-    this._key = '';
     this._lastBuild = -1e9;
     this._lastDyn = -1e9;
     this._dirty = true;
@@ -125,105 +155,57 @@ export class EarthDetail {
     else gamma = Math.asin(Math.min(1, dcam * Math.sin(axis) / R)) - axis;
     // 几何足迹 ×1.10 + 2e-6 rad（≈13 m）抗锯齿/边缘余量；不再加 0.0015 rad 固定下限
     const delta = Math.max(1e-7, Math.min(1.35, gamma * 1.10 + 2e-6));
-    return { delta, nadLat, nadLon, horizon };
+    // 视野全部落在地面时，按四条画面边界求足迹，避免手机竖屏或宽屏下
+    // 取整个外接圆带来的纹素浪费。掠过地平线、跨极区时保留球冠上界。
+    if (axis < lim - 0.005 && Math.abs(nadLat) + delta / DEG < 80) {
+      const ct = Math.cos(tilt), stt = Math.sin(tilt);
+      const forward = _forward.copy(n).multiplyScalar(-ct).addScaledVector(gdir, -stt);
+      const up = _up.copy(n).multiplyScalar(stt).addScaledVector(gdir, -ct);
+      const right = _right.crossVectors(n, gdir);
+      let latSpan = 0, lonSpan = 0;
+      const edge = Math.tan(FOV_HALF);
+      for (let i = 0; i < 16; i++) {
+        const k = (i % 4) * 0.5 - 1;
+        const x = i < 4 ? k : i < 8 ? 1 : i < 12 ? -k : -1;
+        const y = i < 4 ? 1 : i < 8 ? -k : i < 12 ? -1 : k;
+        const ray = _ray.copy(forward).addScaledVector(up, y*edge).addScaledVector(right, x*edge*st.aspect).normalize();
+        const along = -camVec.dot(ray);
+        const t = along - Math.sqrt(Math.max(0, along*along - (dcam - R)*(dcam + R)));
+        const hit = ray.multiplyScalar(t).add(camVec).normalize();
+        const lat = Math.asin(Math.max(-1,Math.min(1,hit.y))) / DEG;
+        const lon = Math.atan2(-hit.z, hit.x) / DEG;
+        latSpan = Math.max(latSpan, Math.abs(lat - nadLat));
+        lonSpan = Math.max(lonSpan, Math.abs(((lon - nadLon + 540) % 360) - 180));
+      }
+      return { nadLat, nadLon, delta, dLat: latSpan * 1.06, dLon: lonSpan * 1.06 };
+    }
+    return { delta, nadLat, nadLon };
   }
 
-  /** 每帧调用：维护持久化窗口 + 球面网格，并把补丁按当前定向放到球面上 */
   update(st) {
-    const cov = this.coverage(st);
-    const dLatDeg = cov.delta / DEG;
-    const pole = Math.abs(cov.nadLat) + dLatDeg >= 89.5;
-    const dLonDeg = Math.max(1e-6, pole ? 180
-      : Math.min(180, Math.asin(Math.min(1, Math.sin(cov.delta) / Math.cos(cov.nadLat * DEG))) / DEG));
-    const kScr = Math.max(st.h / (2 * dLatDeg), st.w / (2 * dLonDeg)) * 1.05;
-    const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-    const jdb = st.jd != null ? Math.round(st.jd * 500) : 0;
-
-    let needWindow = this._dirty || !this.win;
-    const burst = this._dirty ? now - this._dirtyAt : 1e9;   // 连续图层切换合并防抖（≤80 ms 内的变更合并为一次重建）
-    if (!needWindow) {
-      const w = this.win;
-      const halfLat = w.degLat / 2, halfLon = w.degLon / 2;
-      const offLat = Math.abs(cov.nadLat - w.cLat);
-      const offLon = Math.abs(((cov.nadLon - w.cLon + 540) % 360) - 180);
-      const cover = pole
-        ? (w.degLon >= 359.5 && w.latMax >= 89.4 && w.latMin <= -89.4 && offLat + dLatDeg <= halfLat)
-        : (offLat + dLatDeg <= halfLat && offLon + dLonDeg <= halfLon);
-      // 目标窗口是否已触及 MAX_TEX 上限：按「目标足迹×余量」判断，而非旧窗口尺寸
-      // （旧窗口在缩放前可能已是 MAX_TEX，但缩小范围后仍可提升分辨率）
-      const tgtLon = pole ? 360 : Math.min(360, 2 * WIN_MARGIN * dLonDeg);
-      const tgtLat = Math.min(180, 2 * WIN_MARGIN * dLatDeg);
-      const kCap = MAX_TEX / Math.max(1e-9, Math.max(tgtLon, tgtLat));
-      const capped = kCap < kScr * 0.92;
-      const ratio = w.pxPerDeg / kScr;
-      // 交互中允许较宽区间（减少重建次数）；静止后要求更贴近屏幕分辨率（1:1 级锐度）
-      const lo = capped ? (kCap / kScr) * 0.78 : (st.busy ? 0.66 : 0.88);
-      const resOk = ratio >= lo && ratio <= 1.5;
-      needWindow = !cover || !resOk;
-    }
-
-    this.earth.quality = st.busy ? 0.35 : 1;
-    let rendered = false;
-
-    const gate = 42;
-    if (needWindow && now - this._lastBuild >= gate && burst >= (this.win ? 80 : 0)) {
-      const M = WIN_MARGIN;
-      const dLatM = dLatDeg * M;
-      let latMin = cov.nadLat - dLatM, latMax = cov.nadLat + dLatM;
-      if (latMax > 90) { latMin -= latMax - 90; latMax = 90; }
-      if (latMin < -90) { latMax += -90 - latMin; latMin = -90; }
-      latMin = Math.max(-89.9, latMin); latMax = Math.min(89.9, latMax);
-      let dLonM;
-      if (pole) dLonM = 180;
-      else {
-        const sinD = Math.sin(Math.min(Math.PI / 2 - 1e-4, cov.delta * M));
-        dLonM = Math.min(180, Math.asin(Math.min(1, sinD / Math.max(1e-6, Math.cos(cov.nadLat * DEG)))) / DEG);
-      }
-      dLonM = Math.max(dLonM, 1e-6);
-      const lonMin = cov.nadLon - dLonM, lonMax = cov.nadLon + dLonM;
-      const degLon = lonMax - lonMin, degLat = latMax - latMin;
-
-      // 纹理分辨率贴近屏幕像素，上限 MAX_TEX；按 ~1.2 倍档位量化，减少 Canvas 反复改尺寸
-      const kMax = MAX_TEX / Math.max(degLon, degLat);
-      const kRaw = Math.max(4, Math.min(kMax, kScr));
-      let k = Math.pow(1.2, Math.round(Math.log(kRaw) / Math.log(1.2)));
-      if (k > kMax) k = kMax;
-      const tw = Math.max(64, Math.min(MAX_TEX, Math.round(degLon * k)));
-      const th = Math.max(64, Math.min(MAX_TEX, Math.round(degLat * k)));
-      const pxPerDeg = Math.min(tw / degLon, th / degLat);
-
-      this.win = {
-        lonMin, lonMax, latMin, latMax, degLon, degLat, tw, th,
-        cLon: (lonMin + lonMax) / 2, cLat: (latMin + latMax) / 2, pxPerDeg
-      };
-      this._lastBuild = now;
-      this._lastDyn = now;
-      this._dirty = false;
-      this._jdb = jdb;
-      this.earth.setWindow(this.win.cLon, this.win.cLat, tw, th, pxPerDeg);
-      this.earth.render();
-      this.texture.needsUpdate = true;
-      this.buildGeometry();
-      rendered = true;
-    } else if (!needWindow) {
-      // 高程补丁分帧完成后，把新补丁合成进窗口纹理（一次 render）
-      const patchDone = this.earth.consumePatchDirty();
-      const upgrade = this.earth.patchNeedsUpgrade();
-      const timeMoved = jdb !== this._jdb && now - this._lastDyn >= 150;
-      if (patchDone || upgrade || timeMoved) {
-        if (now - this._lastBuild >= 42 || patchDone) {
-          if (timeMoved) this._jdb = jdb;
-          this._lastDyn = now;
-          this.earth.render();
-          this.texture.needsUpdate = true;
-        }
-      }
-    }
-    this._rendered = rendered;
-    // 细分状态：窗口待重建（含防抖等待）、球面补丁正在分帧计算或待升级
+    const next = surfaceWindow(this.coverage(st), st);
+    const now = performance.now();
+    const jdb = this.layers.get('dayNight') ? Math.round(st.jd * 500) : 0;
+    const needWindow = this._dirty || !windowCovers(this.win, next, st.busy);
     const em = this.earth;
-    const patchBusy = em.cam.zoom >= 4.2 && (!!em._job || em.patchNeedsUpgrade());
-    this.busyState = needWindow || patchBusy;
+    em.quality = st.busy ? 0.35 : 1;
+    let waiting = needWindow;
+    if (needWindow && (!this.win || (now - this._lastBuild >= 48 && now - this._dirtyAt >= 75))) {
+      this.win = next;
+      this._lastBuild = now;
+      this._dirty = false;
+      waiting = false;
+      em.setWindow(next.cLon, next.cLat, next.tw, next.th, next.pxPerDeg);
+      this.buildGeometry();
+    }
+    const timeMoved = jdb !== this._jdb && now - this._lastDyn >= 150;
+    if (!waiting && (needWindow || em.patchReady || timeMoved)) {
+      this._lastDyn = now;
+      this._jdb = jdb;
+      em.render();
+      this.texture.needsUpdate = true;
+    }
+    this.busyState = waiting || em.patchBusy;
     this.place(st.q, st.earthPos);
   }
 
@@ -310,6 +292,10 @@ const _n = new THREE.Vector3();
 const _north = new THREE.Vector3();
 const _east = new THREE.Vector3();
 const _gdir = new THREE.Vector3();
+const _forward = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _ray = new THREE.Vector3();
 const _cam = new THREE.Vector3();
 const _nad = new THREE.Vector3();
 const _tmpV = new THREE.Vector3();
