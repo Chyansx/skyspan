@@ -41,11 +41,20 @@ function fmtDistance(m) {
 }
 
 export class App {
-  constructor() {
-    this.sceneCanvas = document.getElementById('scene');
+  static async create(canvas, context, progress) {
+    const solar = new SolarScene(canvas, context);
+    await solar.init(progress);
+    const app = new App(solar);
+    await progress('正在渲染视图', 0.97);
+    app.loop();
+    return app;
+  }
+
+  constructor(solar) {
+    this.sceneCanvas = solar.canvas;
 
     this.layers = new LayerManager((id, on) => this.onLayerChange(id, on));
-    this.solar = new SolarScene(this.sceneCanvas);
+    this.solar = solar;
     // 地球近地细节：EarthMap 渲染到离屏 Canvas 作为球面纹理，始终以球体呈现
     this._nadTmp = new THREE.Vector3();
     this.detail = new EarthDetail(this.layers);
@@ -133,7 +142,6 @@ export class App {
     this.applyDeepLink(new URLSearchParams(location.search));
     this.updateCamera();
     this.lastTime = performance.now();
-    requestAnimationFrame(() => this.loop());
   }
 
   /** 一次性还原场景：直接打开、收藏与分享走同一条路径，不穿插自动飞行或修改时间。 */
@@ -537,6 +545,7 @@ export class App {
     document.addEventListener('visibilitychange', () => {
       this.lastTime = performance.now();
       if (document.hidden) release();
+      else this.lastTime = performance.now();
     });
   }
 
@@ -934,7 +943,7 @@ export class App {
   loop() {
     const now = performance.now();
     // 页面隐藏：暂停时间推进/渲染（rAF 本身也会被节流），回到前台后时间不跳变
-    if (typeof document !== 'undefined' && document.hidden) {
+    if (document.hidden || this.contextLost) {
       this.lastTime = now;
       requestAnimationFrame(() => this.loop());
       return;

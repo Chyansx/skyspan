@@ -49,11 +49,10 @@ function atmoOf(body) {
 }
 
 export class SolarScene {
-  constructor(canvas) {
+  constructor(canvas, context) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({
-      canvas, antialias: true, alpha: false,
-      powerPreference: 'high-performance',
+      canvas, context,
       logarithmicDepthBuffer: true
     });
     this.renderer.setClearColor(0x04060c, 1);
@@ -75,13 +74,16 @@ export class SolarScene {
     this._tmpQ = new THREE.Quaternion();
     this._tmpV = new THREE.Vector3();
     this._tailDir = new THREE.Vector3(0, -1, 0);
+  }
 
-    this.weather = buildCloudTexture();
+  async init(progress) {
+    this.weather = await buildCloudTexture(progress);
     this._glowTex = this.makeGlowTexture();   // 远处行星/矮行星/彗星的柔光标记
-    const { map: earthTex, lights: earthLights } = buildEarthTextures(this.renderer.capabilities.getMaxAnisotropy());
+    const { map: earthTex, lights: earthLights } = await buildEarthTextures(this.renderer.capabilities.getMaxAnisotropy(), progress);
     this.earthTex = earthTex;
     this.earthLights = earthLights;
 
+    await progress('正在定位天体', 0.91);
     this.buildStars();
     this.buildBodies();
     this.buildMoons();

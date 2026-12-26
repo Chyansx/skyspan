@@ -19,7 +19,7 @@ export function noiseField(seed) {
   };
 }
 
-export function buildCloudTexture() {
+export async function buildCloudTexture(progress) {
   const w = 2048, h = w / 2;
   const field = new Uint8Array(w * h);
   const noise = noiseField(4061);
@@ -30,6 +30,7 @@ export function buildCloudTexture() {
     spin: (i % 2 ? -1 : 1) * (1.5 + random() * 2.5)
   }));
   for (let y = 0; y < h; y++) {
+    if (y % 128 === 0) await progress('正在生成云层', 0.16 + 0.2*y/h);
     const lat = (y + 0.5) / h;
     const fy = lat * 0.5;
     const active = storms.filter(s => Math.abs(lat - s.y) < 2 * s.radius);

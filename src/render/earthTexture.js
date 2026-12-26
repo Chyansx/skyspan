@@ -131,11 +131,13 @@ function dryRegions(lon, lat, belt) {
   return Math.max(0, Math.min(1, dryness + 0.13*moisture));
 }
 
-export function buildEarthTextures(maxAnisotropy = 4) {
+export async function buildEarthTextures(maxAnisotropy, progress) {
   // 1) 4096×2048 地表类型图：扫描线直接由 10m 多边形光栅化，海岸线达像素级；湖泊 = 2
+  await progress('正在绘制海岸线', 0.36);
   const landMap = buildMaskTypes(TEX_W, TEX_H);
 
   // 2) 高程场：经向把高程格点行重采样到 4096 列，纬向再对每行做 4 抽头插值
+  await progress('正在处理高程', 0.43);
   const g = elevGrid();
   const xT = axisTable(TEX_W, (x) => (((x + 0.5) / TEX_W * 360 - 180) - ELEV_LON0) / ELEV_DEG, ELEV_W);
   const hr = new Float32Array(ELEV_H * TEX_W);
@@ -185,6 +187,7 @@ export function buildEarthTextures(maxAnisotropy = 4) {
   let rNext = evalRow(1);
   for (let y = 0; y < TEX_H; y++) {
     const lat = 90 - (y + 0.5) / TEX_H * 180;
+    if (y % 128 === 0) await progress('正在绘制地表', 0.49 + 0.32*y/TEX_H);
     const absLat = Math.abs(lat);
     const polar = Math.max(0, Math.min(1, (absLat - 70) / 13));
     const aridBelt = Math.exp(-(((absLat - 25) / 12) ** 2));
@@ -276,6 +279,7 @@ export function buildEarthTextures(maxAnisotropy = 4) {
   map.wrapS = THREE.RepeatWrapping;
   map.needsUpdate = true;
 
+  await progress('正在绘制城市灯光', 0.83);
   const lights = new THREE.CanvasTexture(buildLightsTexture());
   lights.colorSpace = THREE.NoColorSpace;      // 灯光强度按线性数据处理，避免 sRGB 解码把低亮度压没
   lights.wrapS = THREE.RepeatWrapping;

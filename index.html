@@ -1,59 +1,57 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#05070d" />
-  <meta name="description" content="以真实天体数据检验 AI 代码能力的太阳系可视化工程：零外部素材、全代码绘制，从 130 AU 连续缩放到地球球面地表。非天文查阅工具。" />
-  <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-  <title>SkySpan · 检验 AI 代码能力的太阳系工程</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#05070b">
+  <meta name="description" content="在 SkySpan 中转动地球，观察昼夜交替，沿轨道探索太阳系。查找山脉和城市，收藏并分享眼前的视角。">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <title>SkySpan · 太阳系探索</title>
   <style>
-    /* 启动过渡层：脚本构建地球纹理/星表期间避免空白闪烁 */
     #boot {
-      position: fixed; inset: 0; z-index: 100;
-      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
-      background: radial-gradient(120% 90% at 50% 42%, #0b1426 0%, #05070d 62%, #03050a 100%);
-      color: #e9f1fc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
-      transition: opacity .55s ease, visibility .55s ease;
+      position: fixed; inset: 0; z-index: 100; display: grid; place-content: center;
+      justify-items: center; background: #05070b; color: #f3f4f5; text-align: center;
+      font: 14px/1.65 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+      transition: opacity .38s ease, visibility .38s ease;
     }
-    #boot.done { opacity: 0; visibility: hidden; pointer-events: none; }
-    #boot .b-orbit { position: relative; width: 74px; height: 74px; }
-    #boot .b-core {
-      position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px;
-      border-radius: 50%; background: #ffc66b; box-shadow: 0 0 22px rgba(255, 198, 107, .75);
-    }
-    #boot .b-ring {
-      position: absolute; inset: 0; border-radius: 50%;
-      border: 1.5px solid rgba(148, 190, 240, .18); border-top-color: #6db8ff;
-      animation: b-spin 1.6s linear infinite;
-      transform: rotate(-24deg) scaleY(.52);
-    }
-    #boot .b-ring.two { inset: 10px; border-top-color: rgba(255, 198, 107, .9); animation-duration: 2.4s; animation-direction: reverse; }
-    #boot h1 { font-size: 15px; font-weight: 700; letter-spacing: .28em; margin: 0; }
-    #boot h1 em { font-style: normal; color: #ffc66b; }
-    #boot p { margin: 0; font-size: 10.5px; letter-spacing: .16em; color: #7f95b0; }
-    #boot .b-bar { width: 168px; height: 2px; overflow: hidden; border-radius: 2px; background: rgba(148, 190, 240, .12); }
-    #boot .b-bar i { display: block; width: 40%; height: 100%; border-radius: 2px; background: linear-gradient(90deg, transparent, #6db8ff, #ffc66b, transparent); animation: b-slide 1.15s ease-in-out infinite; }
-    @keyframes b-spin { to { transform: rotate(336deg) scaleY(.52); } }
-    @keyframes b-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
-    @media (prefers-reduced-motion: reduce) {
-      #boot .b-ring, #boot .b-bar i { animation: none; }
-      #boot { transition-duration: .001ms; }
-    }
+    #boot.done { opacity: 0; visibility: hidden; pointer-events: none }
+    #boot strong { display: flex; align-items: center; gap: 12px; font-size: 30px; letter-spacing: -.05em; font-weight: 600 }
+    #boot svg { width: 50px; height: 50px }
+    #boot-line { width: 184px; margin: 28px 0 14px; height: 1px; background: #353941 }
+    #boot-line i { display: block; height: 100%; background: #efd3a5; transform-origin: left; transform: scaleX(var(--stage,.02)); transition: transform .25s ease }
+    #boot-status { font-size: 13px; margin: 0; color: #b6beca; max-width: min(320px,85vw); text-wrap: balance }
+    #boot-retry { font: inherit; color: #efd3a5; background: none; border: 0; border-bottom: 1px solid #796952; margin: 10px 0 0; padding: 5px 0; cursor: pointer }
+    @media (prefers-reduced-motion: reduce) { #boot,#boot-line i { transition: none } }
   </style>
 </head>
 <body>
-  <div id="boot" aria-hidden="true">
-    <div class="b-orbit"><i class="b-ring"></i><i class="b-ring two"></i><i class="b-core"></i></div>
-    <h1>SKY<em>SPAN</em></h1>
-    <div class="b-bar"><i></i></div>
-    <p>正在加载真实高程数据与星表</p>
+  <div id="boot">
+    <strong>
+      <svg aria-hidden="true" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.75">
+        <circle cx="20" cy="20" r="14.3"/>
+        <path d="M30 8.8 4.2 26.3m31.6-12.6L10 31.2" stroke-linecap="round"/>
+        <circle cx="30.6" cy="8.4" r="3.35" stroke="#05070b" fill="currentColor" stroke-width="1.35"/>
+      </svg>SkySpan
+    </strong>
+    <div id="boot-line" aria-hidden="true"><i></i></div>
+    <p role="status" id="boot-status">正在载入观测器</p>
+    <button type="button" id="boot-retry" hidden>重新载入</button>
+    <noscript>请在浏览器中启用 JavaScript。</noscript>
   </div>
-  <div id="app">
+  <div id="app" inert>
     <canvas id="scene" tabindex="0" aria-label="太阳系与地球三维场景（方向键旋转，加减号缩放，回车聚焦）"></canvas>
     <div id="ui-root"></div>
   </div>
+  <script>
+    document.getElementById('boot-retry').onclick = () => location.reload();
+    window.addEventListener('error', event => {
+      if (event.target instanceof HTMLScriptElement && !document.getElementById('boot').classList.contains('done')) {
+        document.getElementById('boot-status').textContent = '程序文件未能载入，请检查连接后重试。';
+        document.getElementById('boot-retry').hidden = false;
+      }
+    }, true);
+  </script>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

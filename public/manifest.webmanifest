@@ -1,12 +1,14 @@
 {
-  "name": "SkySpan · 太阳系探索器",
+  "name": "SkySpan · 太阳系探索",
   "short_name": "SkySpan",
-  "description": "全代码绘制的太阳系可缩放探索器",
+  "description": "从地球近景出发，探索太阳系的天体、轨道和地球地表。",
+  "lang": "zh-CN",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
-  "display": "fullscreen",
-  "background_color": "#05070d",
-  "theme_color": "#05070d",
+  "display": "standalone",
+  "background_color": "#05070b",
+  "theme_color": "#05070b",
   "orientation": "any",
   "icons": [
     { "src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
