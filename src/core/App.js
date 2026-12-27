@@ -14,7 +14,7 @@ import { lunarPhase } from './ephemeris.js';
 import { earthQuat, earthQuatInv } from './orientation.js';
 import { elevationAt, elevationLabel } from './terrain.js';
 
-import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, overviewLevel, portraitLayout, portraitPose } from './viewState.js';
+import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, overviewLevel, portraitLayout, portraitPose, portraitDiameter } from './viewState.js';
 // 影响地球二维贴图内容的地表图层：仅这些图层切换时才需重建球面细节窗口
 const EARTH_LAYER_IDS = new Set(['coast', 'rivers', 'ice', 'roads', 'urban', 'graticule', 'elevation', 'dayNight']);
 
@@ -1396,6 +1396,8 @@ export class App {
       level: levelName,
       fov: surface && mppSurf ? fmtDistance(innerWidth * mppSurf) : fmtDistance(fov),
       target: body ? body.name : this.focusId,
+      // 盘面超出默认取景范围时只给界面边缘加深底色，不影响场景、照片和分享参数。
+      closeUp: !surface && !!body && 2 * body.radius * innerWidth > fov * portraitDiameter(body, this.frame),
       geo, solar,
       logFrac: surface ? 1 : (Math.log10(d) - 5) / (Math.log10(2.2e13) - 5),
       surface

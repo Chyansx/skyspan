@@ -1,6 +1,10 @@
 /* 平板和手机上，天体栏随手指横滑。相机与时间轴分居天体栏两侧。 */
 @media (max-width: 960px), (max-height: 540px) {
   :root { --edge: 22px; --time-h: 64px; --rail-h: 86px; --tools-gap: 8px; --header-y: calc(var(--safe-t) + 14px) }
+  #ui-root::before {
+    --shade-top: calc(var(--header-y) + 117px);
+    --shade-left: -12vw; --shade-right: -10vw;
+  }
   #brand h1 { font-size: 20px }
   .logo svg { width: 33px; height: 33px }
   #brand { gap: 7px }
@@ -247,6 +251,8 @@
 }
 @media (max-height: 540px) and (orientation: landscape) {
   :root { --edge: 15px; --header-y: calc(var(--safe-t) + 5px); --time-h: 51px; --rail-h: 61px; --tools-gap: 4px }
+  #ui-root::before { --shade-top: calc(var(--header-y) + 32px); --shade-left: 19vw; --shade-right: 13vw; --shade-bottom: calc(var(--bottom) + var(--rail-h)) }
+  #view-tools .icon-btn::after,.surface #zoom-in::after,#zoom-tools .icon-btn::after { left: auto; right: 100%; bottom: auto; margin-right: 6px }
   #search { height: 36px; gap: 7px; padding: 0 10px }
   #search kbd { display: none }
   #q::placeholder { font-size: 12px }

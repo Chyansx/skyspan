@@ -4,7 +4,7 @@ import { explorePanel, panelHeading } from './explore.js';
 import { libraryPanel } from './library.js';
 
 const button = (id, icon, title, label = '', panel = '') =>
-  `<button type="button" id="${id}" class="icon-btn" title="${title}" aria-label="${title}"
+  `<button type="button" id="${id}" class="icon-btn" aria-label="${title}" ${label || panel ? `title="${title}"` : ''}
      ${panel ? `aria-controls="${panel}" aria-expanded="false"` : ''}>
      ${ICONS[icon]}${label ? `<span>${label}</span>` : ''}</button>`;
 
@@ -124,6 +124,7 @@ function timeScale() {
     <div class="tl-ticks" aria-hidden="true">
       <svg viewBox="0 0 100 15" preserveAspectRatio="none"><path d="${marks}" vector-effect="non-scaling-stroke"/></svg>
       <div class="tl-years">${years}</div>
+      <span id="time-preview" hidden></span>
     </div>
   </div>`;
 }

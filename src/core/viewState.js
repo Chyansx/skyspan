@@ -69,6 +69,13 @@ function earthOffset({ x, y, z }, jd, pitch) {
   return offset * DEG;
 }
 
+// 按环与不规则外形为球体本身预留的屏幕直径，取景与界面避让共用。
+export function portraitDiameter(body, frame) {
+  const extent = body.ring ? 2.43 : figureExtent(body);
+  const vertical = body.ring ? 0.65 : 1 / Math.max(1, 0.73 * extent);
+  return Math.min(frame.width / extent, frame.height * vertical);
+}
+
 // 目标由真实星历决定。改变拍摄角度使日夜交界和行星环可见，不旋转光源。
 // 球的投影半径为 R / sqrt(d² - R²)，竖屏另按环外径和屏宽约束取景。
 export function portraitPose(body, position, width, height, jd) {
@@ -85,15 +92,13 @@ export function portraitPose(body, position, width, height, jd) {
   if (body.id === 'sun') { yaw = 0.55; pitch = 0.19; }
   if (body.id === 'saturn') pitch = sunPitch < -0.15 ? -0.44 : 0.46;
   if (body.id === 'uranus') pitch = 0.36;
-  const extent = body.ring ? 2.43 : figureExtent(body);
-  if (extent > 1 && !body.ring && Number.isFinite(jd) && body.rotation) {
+  if (!body.ring && figureExtent(body) > 1 && Number.isFinite(jd) && body.rotation) {
     // 细长彗核从侧面更容易辨认。不修改天体的实际自转角。
     const spin = rotationAngle(body, jd);
     const other = sunYaw - 48 * DEG;
     if (Math.abs(Math.sin(other-spin)) < Math.abs(Math.sin(yaw-spin))) yaw = other;
   }
-  const vertical = body.ring ? 0.65 : 1 / Math.max(1, 0.73 * extent);
-  const fill = Math.min(frame.width / extent, frame.height * vertical) / height;
+  const fill = portraitDiameter(body, frame) / height;
   const distance = body.radius * Math.hypot(1, 1 / (fill * Math.tan(24 * DEG)));
   return { yaw: wrapAngle(yaw), pitch, distance };
 }

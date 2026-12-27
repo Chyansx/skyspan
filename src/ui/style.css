@@ -24,6 +24,7 @@
   --edge: clamp(32px, 4.15vw, 88px);
   --left: max(env(safe-area-inset-left, 0px), var(--edge));
   --right: max(env(safe-area-inset-right, 0px), var(--edge));
+  --summary-width: clamp(212px,17.55vw,284px);
   --time-h: 76px;
   --rail-h: 0px;
   --header-y: calc(var(--safe-t) + clamp(20px,3vh,36px));
@@ -38,18 +39,31 @@ html,body,#app {
 }
 #app { position: relative; height: 100dvh; isolation: isolate }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-#ui-root.overview::before {
-  background: linear-gradient(to bottom, #020409e6, transparent 15%, transparent 73%, #020409ed);
-}
+
 #scene, #ui-root { position: absolute; inset: 0; width: 100%; height: 100% }
 #scene { display: block; touch-action: none; cursor: grab; background: var(--bg) }
 #scene:focus-visible { outline-offset: -3px }
 #app.dragging #scene { cursor: grabbing }
 #ui-root { pointer-events: none; user-select: none; font-size: 14px }
-#ui-root::before {
-  content: ''; position: absolute; inset: 0;
+#ui-root:not(.immersive,.surface) {
   background: linear-gradient(to bottom, rgb(2 4 8 / 52%), transparent 12%, transparent 84%, rgb(2 4 8 / 76%) 99%);
 }
+#ui-root::before {
+  content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity .2s;
+  --shade-left: calc(var(--left) + var(--summary-width));
+  --shade-right: calc(var(--right) + 96px);
+  --shade-top: calc(var(--header-y) + 39px);
+  --shade-bottom: calc(var(--bottom) + var(--rail-h) + var(--tools-gap) + 39px);
+  background:
+    linear-gradient(to bottom, #03070cd9 var(--shade-top), transparent calc(var(--shade-top) + 84px)),
+    linear-gradient(to top, #03070cbf var(--shade-bottom), transparent calc(var(--shade-bottom) + 85px)),
+    linear-gradient(to right, #02060ce8, #02060cbf var(--shade-left), transparent calc(var(--shade-left) + 11vw)),
+    linear-gradient(to left, #02060ce6, #02060cbf var(--shade-right), transparent calc(var(--shade-right) + 9vw));
+}
+#ui-root.overview::before { opacity: .74 }
+#ui-root.off-uiInfo::before { --shade-left: -12vw }
+#ui-root.off-uiLevels::before { --shade-right: -10vw }
+#ui-root:is(.close-up,.surface)::before { opacity: 1 }
 #show-ui { display: none }
 .immersive > :not(#show-ui), #ui-root.immersive::before { display: none !important }
 .immersive #show-ui {
@@ -121,7 +135,7 @@ button[aria-expanded=true] { color: var(--accent) }
   top: calc((100% + var(--safe-t) - var(--bottom)) / 2 + 12px); transform: translateY(-50%);
   text-shadow: 0 2px 7px rgb(0 0 0 / 55%);
 }
-#info-card { width: clamp(212px,17.55vw,284px) }
+#info-card { width: var(--summary-width) }
 #info-card.open { display: block }
 #info-card.swap > * { animation: cardIn .32s cubic-bezier(.22,.64,.24,1) }
 .ic-title,.ic-caption,.ic-actions { display: flex; align-items: center }
@@ -329,6 +343,26 @@ button[aria-expanded=true] { color: var(--accent) }
 #time-range::-webkit-slider-thumb { appearance: none; width: 10px; height: 22px; background: var(--accent); clip-path: var(--marker) }
 #time-range::-moz-range-thumb { width: 10px; height: 22px; border: 0; border-radius: 0; background: var(--accent); clip-path: var(--marker); transform: translateY(-11px) }
 #time-range:hover { --accent: #fff }
+#time-preview,.tool-set .icon-btn::after,.tl-nav .icon-btn::after {
+  position: absolute; bottom: calc(100% + 7px); z-index: 1; pointer-events: none;
+  border-radius: 5px; background: #111820f7; border: 1px solid var(--stroke);
+  color: var(--text); padding: 6px 10px; font-size: 12px; font-weight: 400; line-height: 1.45;
+  white-space: nowrap; text-shadow: none; box-shadow: 0 4px 14px #0003;
+}
+#time-preview {
+  bottom: calc(100% + 16px); left: clamp(40px,var(--at),100% - 40px);
+  transform: translateX(-50%); font-variant-numeric: tabular-nums;
+}
+.tool-set .icon-btn,.tl-nav .icon-btn { position: relative }
+.tool-set .icon-btn::after,.tl-nav .icon-btn::after {
+  content: attr(aria-label); opacity: 0; transform: translateY(3px); transition: opacity .1s,transform .16s;
+}
+#view-tools button:nth-last-child(-n+2)::after { right: 0 }
+.surface #zoom-in::after { left: 0 }
+@media (hover: hover) {
+  :is(.tool-set,.tl-nav) .icon-btn:hover::after { opacity: 1; transform: none; transition-delay: .38s }
+}
+:is(.tool-set,.tl-nav) .icon-btn:focus-visible::after { opacity: 1; transform: none }
 
 /* 较小的电脑窗口 */
 @media (max-width: 1180px) {

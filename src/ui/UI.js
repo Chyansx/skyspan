@@ -203,13 +203,34 @@ export class UI {
 
     // 时间轴
     const range = el('time-range');
-    range.addEventListener('pointerdown', () => { this.scrubbing = true; });
+    const cursor = el('time-preview');
+    const ticks = cursor.parentElement;
+    const preview = day => {
+      cursor.textContent = dateFromJD(MIN_JD + day).toISOString().slice(0,10);
+      cursor.style.setProperty('--at', 100 * day / range.max + '%');
+      cursor.hidden = false;
+    };
+    range.addEventListener('pointermove', e => {
+      if (this.scrubbing || e.pointerType === 'touch') return;
+      const r = ticks.getBoundingClientRect();
+      const fraction = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      preview(Math.round(fraction * range.max));
+    });
+    range.addEventListener('pointerleave', () => { if (!this.scrubbing) cursor.hidden = true; });
+    range.addEventListener('pointerdown', () => {
+      this.scrubbing = true;
+      preview(range.valueAsNumber);
+    });
     const finishScrub = () => {
       this.scrubbing = false;
+      cursor.hidden = true;
       this._lastJD = null;
     };
     for (const type of ['change','pointerup','pointercancel','lostpointercapture']) range.addEventListener(type, finishScrub);
-    range.oninput = () => this.h.onTimeScrub && this.h.onTimeScrub(+range.value / +range.max);
+    range.oninput = () => {
+      if (this.scrubbing) preview(range.valueAsNumber);
+      this.h.onTimeScrub?.(range.valueAsNumber / range.max);
+    };
     el('tl-play').onclick = () => this.h.onPlay && this.h.onPlay(!this.playing);
     const speedSel = el('speed-select');
     speedSel.onchange = () => {
@@ -388,8 +409,7 @@ export class UI {
     };
     document.addEventListener('fullscreenchange', () => {
       full.innerHTML = document.fullscreenElement ? ICONS.shrink : ICONS.screen;
-      full.title = document.fullscreenElement ? '退出全屏' : '全屏';
-      full.setAttribute('aria-label', full.title);
+      full.setAttribute('aria-label', document.fullscreenElement ? '退出全屏' : '全屏');
     });
     const rail = el('rail-scroll');
     // 栏位变窄或横竖屏互换后继续显示当前天体，手动浏览时不干预滚动。
@@ -623,13 +643,16 @@ export class UI {
     const d = dateFromJD(jd);
     const pad = (n) => String(n).padStart(2, '0');
     const txt = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}  ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
-    if (txt !== this._timeTxt) { this._timeTxt = txt; el('tl-date').textContent = txt; }
+    const range = el('time-range');
+    if (txt !== this._timeTxt) {
+      this._timeTxt = txt;
+      el('tl-date').textContent = txt;
+      range.setAttribute('aria-valuetext', txt);
+    }
     if (!this.scrubbing) {
-      const range = el('time-range');
       const val = Math.round(Math.max(0, Math.min(1, (jd - MIN_JD) / (MAX_JD - MIN_JD))) * range.max);
       if (val !== +range.value) range.value = val;
     }
-    el('time-range').setAttribute('aria-valuetext', txt);
   }
 
   setPlaying(on) {
@@ -691,7 +714,7 @@ export class UI {
 
   // ---------- HUD ----------
   /** 写 HUD 并缓存上次值：仅在文本/进度变化时触碰 DOM（每帧调用也几乎零开销） */
-  setHUD({ level, fov, target, geo, solar, logFrac, surface }) {
+  setHUD({ level, fov, target, geo, solar, logFrac, surface, closeUp }) {
     const c = this._hud || (this._hud = {});
     const geoText = geo || '';
     if (c.level !== level) { c.level = level; el('h-level').textContent = level; }
@@ -706,6 +729,10 @@ export class UI {
     const frac = Math.max(0, Math.min(1, logFrac));
     const pct = Math.round(frac * 1000) / 10;
     if (c.pct !== pct) { c.pct = pct; el('scale-thumb').style.left = pct + '%'; }
+    if (c.closeUp !== closeUp) {
+      c.closeUp = closeUp;
+      el('ui-root').classList.toggle('close-up', closeUp);
+    }
     if (c.surface !== !!surface) {
       c.surface = !!surface;
       el('ui-root').classList.toggle('surface', !!surface);
@@ -714,8 +741,7 @@ export class UI {
       else el('compact-info').prepend(el('ic-restore'));
       this._syncRestore();
       el('exit-surface').classList.toggle('show', !!surface);
-      el('recenter').title = surface ? '正北俯视 (F)' : '重新聚焦 (F)';
-      el('recenter').setAttribute('aria-label', el('recenter').title);
+      el('recenter').setAttribute('aria-label', surface ? '正北俯视 (F)' : '重新聚焦 (F)');
     }
     const hideTarget = target === level || target === '太阳' || surface;
     if (c.hideTarget !== hideTarget) { el('h-target').hidden = hideTarget; c.hideTarget = hideTarget; }
@@ -829,8 +855,11 @@ export class UI {
     const icon = body.id === 'earth' ? ICONS.terrain : ICONS.orbit;
     for (const id of ['primary-action','compact-action']) el(id).innerHTML = icon + action;
     const subtitle = title.length <= 3 && en.length <= 8 ? `<span lang="en">${esc(en)}</span>` : '';
-    el('ic-restore').innerHTML = surface ? ICONS.info : `<strong>${esc(title)}</strong>${subtitle}${ICONS.next}`;
-    el('ic-restore').setAttribute('aria-label', '查看' + title + '详情');
+    const compactName = title.length > 6 && en.length < title.length ? en : title;
+    const restore = el('ic-restore');
+    restore.innerHTML = surface ? ICONS.info : `<strong>${esc(compactName)}</strong>${subtitle}${ICONS.next}`;
+    restore.title = '查看' + title + '详情';
+    restore.setAttribute('aria-label', restore.title);
     for (const btn of el('body-rail').querySelectorAll('.body-choice')) {
       const on = (!overview && btn.dataset.body === body.id) || (btn.id === 'overview' && overview);
       btn.setAttribute('aria-pressed', String(on));
