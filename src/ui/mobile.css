@@ -21,7 +21,7 @@
     z-index: 5; left: var(--left); top: calc(var(--header-y) + 57px); transform: none;
     padding: 18px 22px; width: min(320px,100% - var(--left) - var(--right));
     max-height: calc(100% - var(--header-y) - 66px - var(--bottom) - var(--rail-h));
-    overflow-y: auto; pointer-events: auto; border-radius: 8px; border: 1px solid var(--stroke); background: var(--panel);
+    overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; border-radius: 8px; border: 1px solid var(--stroke); background: var(--panel); backdrop-filter: blur(18px);
   }
   #ic-name:not(.long) { font-size: 32px }
   #ic-name.long { font-size: 23px }
@@ -91,7 +91,7 @@
   #search kbd,.s-icon { display: none }
   #q { font-size: 16px }
   #q::placeholder { font-size: 14px }
-  #suggest { top: 48px; width: 100%; max-height: min(55dvh,450px) }
+  #suggest { top: 48px; width: 100%; left: 0; max-height: min(55dvh,450px) }
   .sug-sub { display: none }
   #compact-info { top: calc(var(--header-y) + clamp(67px,10.15vh,104px)) }
   #ic-restore { gap: 8px }
@@ -164,8 +164,24 @@
     position: absolute; top: auto; left: var(--left); bottom: calc(var(--safe-b) + 14px); right: var(--right); width: auto;
     max-height: calc(100% - var(--safe-t) - var(--safe-b) - 72px); padding: 18px;
   }
-  .panel.open { animation: slideUp .2s ease-out }
+  .panel.open { animation: slideUp .24s cubic-bezier(.2,.68,.24,1) }
+  #ui-root:has(.panel.open)::after {
+    content: ''; position: absolute; inset: 0; z-index: 5; pointer-events: none; background: #0204088c;
+  }
+  #ui-root:has(#tl-pop.open)::after { bottom: var(--bottom) }
+  #ui-root:has(.panel.open,#suggest.open) #info-card.open { visibility: hidden }
   .panel-head { margin-bottom: 12px }
+  .panel-head b { font-size: 22px }
+  .panel-head .ic-close { min-width: 40px; min-height: 40px }
+  #levels button,.lp-actions button,.tp-actions button { min-height: 41px }
+  .tabs { gap: 14px }
+  .tabs button { min-height: 42px }
+  .destinations { gap: 2px 4px }
+  .destination,.saved-goto,.sug { gap: 9px }
+  .destination.place,.destination.observation { gap: 12px }
+  .place canvas[data-lon] { width: 60px; height: 40px }
+  .sug,.destination { padding-inline: 5px }
+  #detail-name { font-size: 26px }
   .lp-row { min-height: 44px }
   #tl-pop { bottom: calc(var(--bottom) + 14px) }
   #tl-pop input { font-size: 16px; min-width: 0; padding: 8px }
@@ -196,8 +212,24 @@
   .body-choice { width: 51px }
   #ic-restore span { display: none }
   #info-card.open,.surface #info-card.open,.panel,#tl-pop,#explore-panel,#detail-panel { padding: 14px }
-  .destination { padding: 7px; gap: 6px }
+  .destinations .destination { padding: 6px 3px; gap: 6px }
+  .destinations canvas[data-portrait],.sug canvas[data-portrait] { width: 42px; height: 31.5px }
+  .place canvas[data-lon] { width: 48px; height: 32px }
+  .place .coordinates { font-size: 11px }
+  .destination.place,.destination.observation { gap: 8px }
+  .sug,.saved-goto { padding-inline: 4px; gap: 8px }
   .destination small { font-size: 11px }
+}
+@media (max-width: 720px) and (orientation: portrait) {
+  .panel:not(#tl-pop),#tl-pop {
+    left: 0; right: 0; bottom: 0; border-width: 1px 0 0; border-radius: 14px 14px 0 0;
+    padding: 17px var(--right) calc(var(--safe-b) + 17px) var(--left);
+    max-height: calc(100% - var(--safe-t) - 63px);
+  }
+  #tl-pop {
+    bottom: var(--bottom); padding-bottom: 16px;
+    max-height: calc(100% - var(--safe-t) - var(--bottom) - 16px);
+  }
 }
 @media (max-height: 660px) and (max-width: 960px) {
   :root { --header-y: calc(var(--safe-t) + 4px); --time-h: 56px; --rail-h: 73px; --tools-gap: 4px }

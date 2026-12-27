@@ -6,11 +6,11 @@ import { dateFromJD } from '../core/astro.js';
 import { MIN_JD, MAX_JD, readSharedView } from '../core/viewState.js';
 import { LAYERS, LAYER_GROUPS } from '../data/layers.js';
 
-import { BODY_SIGNS, ICONS } from './icons.js';
+import { BODY_SIGNS, ICONS, phasePath } from './icons.js';
 import { shell } from './shell.js';
 import { TYPE_LABEL, escapeText as esc, bodyLinks, observationLinks, selectExploreTab } from './explore.js';
 import { ViewLibrary } from './library.js';
-import { drawPortraits } from './bodyRail.js';
+import { bodyThumbnail, drawPortraits, regionThumbnail, viewThumbnail } from './bodyRail.js';
 import { OrbitMap } from './orbitMap.js';
 import { placeLabels, placeProbe } from './labels.js';
 
@@ -510,9 +510,9 @@ export class UI {
       return true;
     }
     this.trigger.setAttribute('aria-expanded', 'false');
-    if (restore) this.trigger.focus({ preventScroll: true });
-    else if (panel.contains(document.activeElement)) document.activeElement.blur();
+    if (!restore && panel.contains(document.activeElement)) document.activeElement.blur();
     panel.classList.remove('open');
+    if (restore) this.trigger.focus({ preventScroll: true });
     panel.setAttribute('aria-hidden', 'true');
     this.activePanel = this.trigger = null;
     return true;
@@ -577,13 +577,17 @@ export class UI {
         }
         const pyHit = (!highlighted && nq && h.py && norm(h.py).includes(nq))
           ? `<span class="sug-py">${esc(h.py.split(' ')[0])}</span>` : '';
+        const thumbnail = h.kind === 'body' ? bodyThumbnail(h.data.id)
+          : h.kind === 'city' || h.kind === 'place' ? regionThumbnail(h.data) : viewThumbnail(h.data);
         return `<div class="sug" id="sug-${i}" role="option" aria-selected="false" data-i="${i}">
-            <span class="sug-kind k-${h.kind}">${esc(h.kindLabel)}</span>
+            ${thumbnail}
             <span class="sug-main"><span class="sug-name">${nameHtml}</span>${enHtml ? `<span class="sug-en">${enHtml}</span>` : ''}${pyHit}${h.kind === 'observation' ? `<small class="sug-time">${esc(h.sub)}</small>` : ''}</span>
-            ${h.sub && h.kind !== 'observation' ? `<span class="sug-sub">${esc(h.sub)}</span>` : ''}
+            <span class="sug-kind">${esc(h.kindLabel)}${h.sub && h.kind !== 'observation' ? `<small class="sug-sub">${esc(h.sub)}</small>` : ''}</span>
           </div>`;
       }).join('')
       : '<div class="sug-empty" role="status">没有找到。试试行星名、地名或英文名。</div>';
+    drawPortraits(box);
+    box.scrollTop = 0;
     box.classList.add('open');
     qEl.setAttribute('aria-expanded', 'true');
     box.querySelectorAll('.sug[data-i]').forEach(d => {
@@ -814,6 +818,10 @@ export class UI {
     el('ic-name').classList.toggle('long', title.length > 3);
     const en = ({solar: 'Solar System', inner: 'Inner planets', outer: 'Outer planets'})[view] || body.en;
     el('ic-sign').innerHTML = overview ? '' : BODY_SIGNS[body.id] || '';
+    for (const link of el('explore-panel').querySelectorAll('[data-go]')) {
+      if (!overview && !surface && link.dataset.go === body.id) link.setAttribute('aria-current','true');
+      else link.removeAttribute('aria-current');
+    }
     el('ic-en').textContent = en;
     el('ic-badge').textContent = overview ? '光点大小不表示实际直径' : categoryOf(body, this._lastInfo.extra.parentName);
     const action = surface ? '选择地点' : overview ? '回到地球' : body.id === 'earth' ? '探索地表'
@@ -901,11 +909,7 @@ export class UI {
       }
       if (!holder.hidden && el('phase-label').textContent === label && el('phase-name').textContent === phase.name) return;
       holder.hidden = false;
-      // 晨昏线的投影是半个椭圆。盈月的亮面在右，亏月在左（北半球示意）。
-      const t = 1 - 2 * phase.fraction;
-      const edge = el('phase-lit');
-      edge.setAttribute('d', `M20 2 A18 18 0 0 1 20 38 A${Math.abs(18*t)} 18 0 0 ${t < 0 ? 1 : 0} 20 2Z`);
-      edge.setAttribute('transform', phase.waxing ? '' : 'translate(40,0) scale(-1,1)');
+      el('phase-lit').setAttribute('d', phasePath(phase));
       el('phase-name').textContent = phase.name;
       el('phase-label').textContent = label;
     }

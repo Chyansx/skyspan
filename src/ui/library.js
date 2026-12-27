@@ -1,4 +1,5 @@
 import { ICONS } from './icons.js';
+import { drawPortraits, viewThumbnail } from './bodyRail.js';
 import { panelHeading, escapeText } from './explore.js';
 
 const KEY = 'skyspan.bookmarks';
@@ -96,11 +97,11 @@ export class ViewLibrary {
     this.list.innerHTML = this.items.map((item, i) => {
       const params = new URLSearchParams(item.query);
       const stamp = params.get('t')?.slice(0,16).replace('T',' ') || '';
-      const icon = params.get('view') === 'surface' ? ICONS.terrain : ICONS.orbit;
       return `<div class="saved-row" data-index="${i}">
-        <button type="button" class="saved-goto">${icon}<span>${escapeText(item.name)}<small>${escapeText(stamp)} UTC</small></span></button>
+        <button type="button" class="saved-goto">${viewThumbnail(params)}<span>${escapeText(item.name)}<small>${escapeText(stamp)} UTC</small></span></button>
         <button type="button" class="ic-close" data-delete aria-label="删除收藏 ${escapeText(item.name)}" title="删除">${ICONS.trash}</button>
       </div>`;
-    }).join('') || '<div class="empty-views">还没有收藏。保存后，可随时返回同一时刻和位置。</div>';
+    }).join('') || '<div class="empty-views">还没有收藏的视角。</div>';
+    drawPortraits(this.list);
   }
 }

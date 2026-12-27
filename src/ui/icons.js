@@ -55,3 +55,10 @@ export const BODY_SIGNS = {
   pluto: path('M7 21V3h6a5 5 0 0 1 0 10H7m0 8h11'),
   ceres: path('M6 8a6 6 0 1 1 6 6v8m-4-4h8')
 };
+
+// 北半球示意。亮面由外圆弧和晨昏线投影的半椭圆围成，SVG 和 Canvas 共用。
+export function phasePath({ fraction, waxing }) {
+  const t = 1 - 2 * fraction;
+  const half = Math.abs(18 * t);
+  return `M20 2 A18 18 0 0 ${+waxing} 20 38 A${half} 18 0 0 ${+((t < 0) === waxing)} 20 2Z`;
+}
