@@ -55,6 +55,6 @@ The timeline runs from 1 January 2000 to 1 January 2100. The planets, Pluto and 
 
 The Moon’s illuminated fraction uses geocentric geometry, excluding eclipses. Tracking looks along the Earth–Moon direction at close range. Weather, night lights, solar activity and surface textures are procedural illustrations.
 
-Earth’s elevation grid has 0.1° spacing, about 11 km at the equator. Measurements use interpolated grid data or lake-level estimates even when the display adds finer relief. The map is unsuitable for surveying or navigation.
+Earth’s elevation grid has 0.1° spacing, about 11 km at the equator. Measurements use interpolated grid data or lake-level estimates even when the display adds finer relief. In ice-covered regions, grid elevations can differ substantially from the height of the ice surface. The map is unsuitable for surveying or navigation.
 
 [Architecture and view parameters](./docs/architecture.md) · [Deployment](./docs/release.md) · [Contributing](./CONTRIBUTING.md) · [Data and credits](./THIRD-PARTY.md) · [MIT license](./LICENSE)
