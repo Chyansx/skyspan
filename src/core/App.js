@@ -1084,10 +1084,11 @@ export class App {
       this._pendingCity = null;
       this.enterSurface(pc.lon, pc.lat, pc.zoom);
     }
-    this.updateSurfBlend(flightDt);
+    // 相机按帧推进，避免纹理首次上传或后台切回时跳过整段降落。仿真时钟仍按实际时间走。
+    this.updateSurfBlend(dt);
     if (this.earthBlend > 0.5) {
       this.updateSurfZoom(dt);
-      this.updateSurfTrace(flightDt);
+      this.updateSurfTrace(dt);
     }
     if (this.earthBlend < 0.5 && !this.camTrace) {
       this.cam.target.copy(this.solar.bodies.get(this.focusId).root.position);
@@ -1103,12 +1104,14 @@ export class App {
     if (this._hoverTimer > 0.08) { this._hoverTimer = 0; this.updateHover(); }
     this.updateProbe(dt);
 
-    // 近地球面细节：始终在 3D 球体上渲染（球面补丁纹理 + 相机相对渲染），不再切换成平面图；
-    // surfBlend 过渡期间补丁与基础球交叉淡入淡出，任意缩放进出都无跳变
-    if (this.surfBlend > 0.002) {
-      const alt = Math.max(30, GLOBE_K / this.surf.zoom - SHELL);
+    // 从轨道降落时只预取目的地的高程。中途画面使用现有的地球球体，
+    // 不为镜头掠过的每一个缩放级别绘制、上传一张新地图。
+    const visible = this.detail.mesh.material.uniforms.uFade.value > 0;
+    if (this.earthBlend || visible) {
+      const target = this.surfBlend < 1 && this.surf.trace ? this.surf.trace.to : this.surf;
+      const alt = Math.max(30, GLOBE_K / target.zoom - SHELL);
       this.detail.update({
-        lon: this.surf.lon, lat: this.surf.lat, alt,
+        lon: wrapLongitude(target.lon), lat: target.lat, alt, visible,
         tilt: this.surf.tilt, heading: this.surf.heading,
         aspect: innerWidth / innerHeight, w: innerWidth, h: innerHeight,
         jd: this.jd, q: earthQuat(this.jd),
@@ -1234,7 +1237,6 @@ export class App {
     c.near = this._n1;
     c.far = this._f1;
     c.updateProjectionMatrix();
-    this.applyEarthFade(0);
   }
 
   /** 近地相机位姿（结果写入 _p2/_d2/_u2/_n2/_f2 与 _camPos/_target/_gdir，不直接应用） */
@@ -1275,8 +1277,6 @@ export class App {
   updateGlobeCamera() {
     this.globePose();
     this.applyGlobePose();
-    // 近地模式由球面网格呈现地表，云层按相机高度独立淡出。
-    this.applyEarthFade(1);
   }
 
   /**
@@ -1286,7 +1286,7 @@ export class App {
   updateBlendCamera(b) {
     this.orbitPose();
     this.globePose();
-    const e = b < 0.5 ? 2 * b * b : 1 - Math.pow(-2 * b + 2, 2) / 2;   // EaseInOut
+    const e = THREE.MathUtils.smootherstep(b, 0, 0.7);
     const p = this._camPos.copy(this._p1).lerp(this._p2, e);
     const dir = this._d1.lerp(this._d2.normalize(), e).normalize();
     const up = this._u1.lerp(this._u2, e).normalize();
@@ -1307,7 +1307,9 @@ export class App {
     const b = this.surfBlend;
     if (b >= 0.999) this.updateGlobeCamera();
     else if (b <= 0.001) this.updateOrbitCamera();
-    else { this.updateBlendCamera(b); this.applyEarthFade(b); }
+    else this.updateBlendCamera(b);
+    // 镜头抵达地表相机后再叠加地图，避免途中露出局部纹理的矩形边缘。
+    this.applyEarthFade(THREE.MathUtils.smoothstep(b, 0.7, 1));
 
     // 保持镜头光轴指向天体，通过偏轴投影为左侧简介和下方导航留白。
     // 全景按视野大小逐渐留出导航区，地表恢复居中投影。
@@ -1329,27 +1331,24 @@ export class App {
     c.updateMatrixWorld();
   }
 
-  /** 基础球与球面细节补丁按过渡系数交叉淡入淡出。 */
+  // 底球保持实色，地图在上层渐显。两层同时半透明会在过渡中露出星空。
   applyEarthFade(b) {
-    const rec = this.solar.bodies.get('earth');
-    if (!rec) return;
-    const visible = b < 0.995;
-    const patchMat = this.detail.mesh.material;
-    patchMat.transparent = b > 0.001 && b < 0.995;
-    patchMat.uniforms.uFade.value = b;
-    if (rec.mesh) {
-      const u = rec.mesh.material.uniforms;
-      if (u && u.uFade) u.uFade.value = 1 - b;
-      rec.mesh.material.transparent = b > 0.001;
-      rec.mesh.visible = visible;
-    }
+    const earth = this.solar.bodies.get('earth').mat;
+    earth.uniforms.uFade.value = 1 - b;
+    // 过渡时也由底球写入深度，挡住背面大气。地图本身覆盖在球体上。
+    const patch = this.detail.mesh.material;
+    patch.transparent = b < 1;
+    patch.depthTest = b === 1;
+    patch.uniforms.uFade.value = b;
   }
 
-  /** 过渡系数缓动：向目标 earthBlend 指数趋近（约 0.8 s 完成），保证进出动画连贯 */
   updateSurfBlend(dt) {
-    const diff = this.earthBlend - this.surfBlend;
-    if (Math.abs(diff) < 0.004) this.surfBlend = this.earthBlend;
-    else this.surfBlend += diff * Math.min(1, dt * 5.2);
+    if (this.surfBlend === this.earthBlend) return;
+    const duration = this.surf.trace?.dur ?? (this.reduceMotion ? 0.22 : 0.74);
+    const step = dt / duration;
+    this.surfBlend = this.earthBlend
+      ? Math.min(1, this.surfBlend + step)
+      : Math.max(0, this.surfBlend - step);
   }
 
   updateHUD() {

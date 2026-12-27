@@ -6,7 +6,7 @@
 const _bb = new WeakMap();
 
 /** 多边形经纬包围盒（缓存） */
-function bboxOf(poly) {
+export function bboxOf(poly) {
   let bb = _bb.get(poly);
   if (bb) return bb;
   let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;

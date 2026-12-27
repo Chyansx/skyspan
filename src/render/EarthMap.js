@@ -8,22 +8,30 @@ import { elevGrid } from '../core/terrain.js';
 import { mulberry32, subsolarPoint } from '../core/astro.js';
 import { ephemeris, helioPositionOf } from '../core/ephemeris.js';
 import { createPatchJob, stepPatchJob } from './patchCore.js';
+import { bboxOf } from './raster.js';
 
-/** 多边形包围盒（按对象缓存，避免每帧重复扫描顶点） */
-function polyBBox(poly) {
-  if (poly._bb) return poly._bb;
-  const o = poly.outer;
-  let mnLon = o[0][0], mxLon = o[0][0], mnLat = o[0][1], mxLat = o[0][1];
-  for (let i = 1; i < o.length; i++) {
-    const x = o[i][0], y = o[i][1];
-    if (x < mnLon) mnLon = x; if (x > mxLon) mxLon = x;
-    if (y < mnLat) mnLat = y; if (y > mxLat) mxLat = y;
-  }
-  return (poly._bb = [mnLon, mxLon, mnLat, mxLat]);
-}
 const DN_W = 1024, DN_H = 512;          // 晨昏线缓存分辨率（0.35°/px，暮光过渡更平滑）
 const COAST_DETAIL_ZOOM = 4.2;          // 近景的海岸线与湖岸线使用更细的描边
 const nowMsLocal = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+// 晨昏线只随太阳高度改变颜色。一次计算明暗过渡表，后续每帧按太阳高度查色。
+const DN_STEPS = 4096;
+function twilightColors() {
+  const rgba = new Uint8ClampedArray((DN_STEPS + 1) * 4);
+  for (let k = 0; k <= DN_STEPS; k++) {
+    const cosZ = 2 * k / DN_STEPS - 1;
+    const f = Math.min(1, Math.max(0, (0.14 - cosZ) / 0.35));
+    const dusk = (cosZ + 0.028) / 0.065;
+    const twilight = (cosZ + 0.12) / 0.082;
+    const warm = Math.exp(-dusk * dusk);
+    const blue = Math.exp(-twilight * twilight);
+    rgba[k*4] = 4 + blue * 12 + warm * 68;
+    rgba[k*4+1] = 10 + blue * 21 + warm * 22;
+    rgba[k*4+2] = 27 + blue * 39 + warm * 9;
+    rgba[k*4+3] = 0.77 * f * f * (3 - 2 * f) * 255;
+  }
+  return new Uint32Array(rgba.buffer);
+}
 
 export class EarthMap {
   constructor(canvas, layers, globeMap) {
@@ -113,36 +121,32 @@ export class EarthMap {
     const st = this.solarState(jd);
     const lonS = st.lonS, sl = st.sl, cl = st.cl;
 
-    const world = this._dnWorld || document.createElement('canvas');
-    world.width = w; world.height = h;
+    if (!this._dnWorld) {
+      const world = this._dnWorld = document.createElement('canvas');
+      world.width = w; world.height = h;
+      this._dnColors = twilightColors();
+      this._dnCos = new Float64Array(w);
+      this._dnImage = world.getContext('2d').createImageData(w, h);
+    }
+    const world = this._dnWorld;
     const c = world.getContext('2d');
-    const img = c.createImageData(w, h);
-    const d = img.data;
+    const img = this._dnImage;
+    const d = new Uint32Array(img.data.buffer);
+    // 每列的时角与纬度无关，每行的太阳高度只差一个乘加。
+    const hour = this._dnCos;
+    for (let x = 0; x < w; x++) {
+      hour[x] = cl * Math.cos((x + 0.5) / w * 2 * Math.PI - Math.PI - lonS);
+    }
     for (let y = 0; y < h; y++) {
-      const lat = 90 - (y + 0.5) / h * 180;
-      const la = lat * Math.PI / 180;
-      const slat = Math.sin(la), clat = Math.cos(la);
-      const cosZBase = sl * slat;                       // 与经度无关部分
+      const lat = (0.5 - (y + 0.5) / h) * Math.PI;
+      const base = sl * Math.sin(lat), cosLat = Math.cos(lat);
       for (let x = 0; x < w; x++) {
-        const lon = (x + 0.5) / w * 360 - 180;
-        const dLon = lon * Math.PI / 180 - lonS;
-        const cosZ = cosZBase + cl * clat * Math.cos(dLon);   // 太阳高度角余弦
-        // 从低角度日照平滑过渡到深夜。薄暮只改变暗部色温，避免一圈亮色遮住地貌。
-        const f = Math.min(1, Math.max(0, (0.14 - cosZ) / 0.35));
-        const dusk = (cosZ + 0.028) / 0.065;
-        const twilight = (cosZ + 0.12) / 0.082;
-        const warm = Math.exp(-dusk * dusk);
-        const blue = Math.exp(-twilight * twilight);
-        const i = (y * w + x) * 4;
-        d[i] = 4 + blue * 12 + warm * 68;
-        d[i + 1] = 10 + blue * 21 + warm * 22;
-        d[i + 2] = 27 + blue * 39 + warm * 9;
-        d[i + 3] = Math.round(0.77 * f * f * (3 - 2 * f) * 255);
+        const cosZ = base + cosLat * hour[x];
+        d[y*w+x] = this._dnColors[Math.round((cosZ + 1) * (DN_STEPS / 2))];
       }
     }
     c.putImageData(img, 0, 0);
     this._dnJd = jd;
-    this._dnWorld = world;
     return world;
   }
 
@@ -455,7 +459,7 @@ export class EarthMap {
     ctx.save();
     ctx.globalAlpha = 1;
     for (const ice of getIcePolygons()) {
-      const bb = polyBBox(ice);
+      const bb = bboxOf(ice);
       if (bb[3] < latBot || bb[2] > latTop) continue;
       if ((bb[1] - bb[0]) * s < minScr && (bb[3] - bb[2]) * s < minScr) continue;
       for (let off = -360; off <= 360; off += 360) {
@@ -568,13 +572,12 @@ export class EarthMap {
     const minSeg = z > 60 ? 0.5 : 1.2;
     const grain = Math.min(1, Math.max(0,(s-24)/76), 1200/s);
     const fine = Math.min(1, Math.max(0,(s-165)/285));
-    const lights = dnOn && grain > 0.05 && fine < 1 ? this.urbanLights(ctx,2) : null;
-    const blocks = dnOn && grain > 0.05 && fine > 0 ? this.urbanLights(ctx,0.6) : null;
-    let glow = null;
+    // 白天或视野中没有建成区时，无需生成街灯纹理。
+    let glow, lights, blocks;
     ctx.save();
     ctx.globalAlpha = 1;
     for (const poly of getUrbanPolygons()) {
-      const bb = polyBBox(poly);
+      const bb = bboxOf(poly);
       if (bb[3] < latBot || bb[2] > latTop) continue;
       const wpx = (bb[1] - bb[0]) * s, hpx = (bb[3] - bb[2]) * s;
       if (wpx < minPx && hpx < minPx) continue;
@@ -602,12 +605,14 @@ export class EarthMap {
           glow ??= this.urbanGlow(s);
           glow.globalAlpha = strength * night;
           glow.fill(path, 'evenodd');
-          if (lights) {
+          if (grain > 0.05 && fine < 1) {
+            lights ??= this.urbanLights(ctx, 2);
             ctx.fillStyle = lights;
             ctx.globalAlpha = grain * strength * night * (1 - 0.84*fine);
             ctx.fill(path, 'evenodd');
           }
-          if (blocks) {
+          if (grain > 0.05 && fine > 0) {
+            blocks ??= this.urbanLights(ctx, 0.6);
             ctx.fillStyle = blocks;
             ctx.globalAlpha = grain * strength * night * fine;
             ctx.fill(path, 'evenodd');
@@ -673,7 +678,7 @@ export class EarthMap {
     const latBot = this.cam.lat - (this.h / 2) / s - 0.5;
     const polys = getLandPolygons();
     for (const land of polys) {
-      const bb = polyBBox(land);
+      const bb = bboxOf(land);
       if (bb[3] < latBot || bb[2] > latTop) continue;
       // 小于约 0.45 屏幕像素的微型岛屿在低倍下跳过（高倍时自然显现），节省路径成本
       const wpx = (bb[1] - bb[0]) * s, hpx = (bb[3] - bb[2]) * s;
@@ -688,7 +693,7 @@ export class EarthMap {
     const elevOn = this.layer('elevation');
     const hiDetail = elevOn && z >= COAST_DETAIL_ZOOM;
     for (const lake of getLakePolygons()) {
-      const lbb = polyBBox(lake);
+      const lbb = bboxOf(lake);
       if (lbb[3] < latBot || lbb[2] > latTop) continue;
       if ((lbb[1] - lbb[0]) * s < 0.35 && (lbb[3] - lbb[2]) * s < 0.35) continue;
       for (let off = -360; off <= 360; off += 360) {
@@ -736,8 +741,10 @@ export class EarthMap {
     }
     const elevOn = this.layer('elevation');
     const hiDetail = elevOn && z >= COAST_DETAIL_ZOOM;
-    ctx.fillStyle = hiDetail ? 'rgba(40,78,62,0)' : (elevOn ? 'rgba(40,78,62,0.10)' : (z < 3 ? 'rgba(38,74,62,0.88)' : 'rgba(32,64,54,0.92)'));
-    ctx.fill('evenodd');
+    if (!hiDetail) {
+      ctx.fillStyle = elevOn ? 'rgba(40,78,62,0.10)' : (z < 3 ? 'rgba(38,74,62,0.88)' : 'rgba(32,64,54,0.92)');
+      ctx.fill('evenodd');
+    }
     ctx.lineJoin = 'round';
     ctx.lineWidth = hiDetail ? 1.0 : (z < 10 ? 1.1 : 1.4);
     ctx.strokeStyle = hiDetail ? 'rgba(150,214,192,0.50)' : 'rgba(126,210,174,0.86)';

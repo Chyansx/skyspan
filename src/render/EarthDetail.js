@@ -222,8 +222,15 @@ export class EarthDetail {
       em.setWindow(next.cLon, next.cLat, next.tw, next.th, next.pxPerDeg);
       this.buildGeometry();
     }
+    if (!st.visible) {
+      // 在线程中提前准备预览，等镜头到达再合成一次地图。
+      this.group.visible = false;
+      if (!waiting && em.patchNeedsUpgrade()) em.startJob();
+      this.busyState = true;
+      return;
+    }
     const timeMoved = jdb !== this._jdb && now - this._lastDyn >= 150;
-    if (!waiting && (needWindow || em.patchReady || timeMoved || em.solarSourceChanged)) {
+    if (!waiting && (!this.group.visible || needWindow || em.patchReady || timeMoved || em.solarSourceChanged)) {
       this._lastDyn = now;
       this._jdb = jdb;
       em.render();
@@ -308,8 +315,6 @@ export class EarthDetail {
     this.group.position.copy(earthPos).addScaledVector(n0w, EARTH_R + SHELL);
     this.group.visible = true;
   }
-
-  setVisible(v) { this.group.visible = v; }
 }
 
 const _n = new THREE.Vector3();

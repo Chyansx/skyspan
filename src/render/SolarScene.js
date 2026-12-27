@@ -586,7 +586,7 @@ export class SolarScene {
       }
       const r = rec.body.radius * pixels / dist;
       const resolved = r > 0.85;
-      const visible = resolved && (mat.uniforms.uFade?.value ?? 1) > 0.005;
+      const visible = resolved && (mat.uniforms.uFade?.value ?? 1) > 0;
       if (visible && root.visible && r > 12 && mat.uniforms.uImpact && !mat.uniforms.uRelief.value) {
         this.impacts ??= buildImpactTexture();
         mat.uniforms.uImpact.value = this.impacts;
