@@ -24,19 +24,17 @@ export function readTime(params, fallback) {
   return raw?.trim() && Number.isFinite(+raw) ? clampTime(+raw) : fallback;
 }
 
-// 宽屏的资料与天体栏分居两侧。窄屏的标题在上方，天体栏和相机按钮在下方。
+// 宽屏两侧为尺度尺和天体导航。窄屏工具移到下方，按剩余空间的中线取景。
 export function portraitLayout(w, h) {
   const landscape = h <= 540 && w > h;
   const side = w > 960 && h > 540;
   const short = h <= 660;
-  const top = side ? (h <= 740 ? 66 : 86) : landscape ? 51 : short ? 111 : 148;
-  const bottom = side ? (h <= 740 ? 80 : 98) : landscape ? 118 : short ? 178 : 225;
+  const top = side ? 70 : landscape ? 56 : short ? 96 : 110;
+  const bottom = side ? 96 : landscape ? 124 : short ? 226 : w <= 720 ? 257 : 244;
   return {
-    // 竖屏下按较短的水平视场容纳主要轨道。
     overviewScale: Math.max(1, h / w),
-    dx: side ? Math.min(132, w * 0.05) : 0,
     dy: (top - bottom) / 2,
-    width: w * (side ? 0.54 : landscape ? 0.51 : 0.9),
+    width: w * (side ? 0.71 : landscape ? 0.6 : 0.93),
     height: Math.max(h * 0.32, Math.min(h * 0.76, h - top - bottom))
   };
 }
@@ -99,6 +97,11 @@ export function portraitDiameter(body, frame) {
   return Math.min(frame.width / extent, frame.height * vertical);
 }
 
+export function portraitDistance(body, frame, height) {
+  const fill = portraitDiameter(body, frame) / height;
+  return body.radius * Math.hypot(1, 1 / (fill * Math.tan(HALF_FOV)));
+}
+
 // 目标由真实星历决定。改变拍摄角度使日夜交界和行星环可见，不旋转光源。
 // 球的投影半径为 R / sqrt(d² - R²)，竖屏另按环外径和屏宽约束取景。
 export function portraitPose(body, position, width, height, jd) {
@@ -121,9 +124,7 @@ export function portraitPose(body, position, width, height, jd) {
     const other = sunYaw - 48 * DEG;
     if (Math.abs(Math.sin(other-spin)) < Math.abs(Math.sin(yaw-spin))) yaw = other;
   }
-  const fill = portraitDiameter(body, frame) / height;
-  const distance = body.radius * Math.hypot(1, 1 / (fill * Math.tan(HALF_FOV)));
-  return { yaw: wrapAngle(yaw), pitch, distance };
+  return { yaw: wrapAngle(yaw), pitch, distance: portraitDistance(body, frame, height) };
 }
 
 export function encodeView({ jd, layers, earthBlend, surf, cam, focusId, fitView, frame }) {

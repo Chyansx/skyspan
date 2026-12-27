@@ -16,21 +16,12 @@ import { elevationAt, elevationLabel } from './terrain.js';
 
 import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, overviewLevel, portraitLayout, portraitPose, portraitDiameter } from './viewState.js';
 import { LEVELS, SURFACE_RADIUS, MAX_DISTANCE, ENTER_HEIGHT, EXIT_HEIGHT, ZOOM_MIN, ZOOM_MAX,
-  MIN_HEIGHT, surfaceHeight, surfaceZoom, advanceZoom, viewSpan } from './scale.js';
+  EARTH_RANGE, fmtDistance, surfaceHeight, surfaceZoom, advanceZoom, viewSpan } from './scale.js';
 
 // 影响地球二维贴图内容的地表图层：仅这些图层切换时才需重建球面细节窗口
 const EARTH_LAYER_IDS = new Set(['coast', 'rivers', 'ice', 'roads', 'urban', 'graticule', 'elevation', 'dayNight']);
 
 const REDUCE_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-function fmtDistance(m) {
-  if (m >= 0.05 * AU) return `${(m / AU).toFixed(m > 10 * AU ? 0 : 2)} AU`;
-  const km = m / 1000;
-  if (km >= 1e8) return `${(km / 1e8).toFixed(2)} 亿 km`;
-  if (km >= 1e4) return `${(km / 1e4).toFixed(1)} 万 km`;
-  if (km >= 1) return `${km.toFixed(km >= 100 ? 0 : 1)} km`;
-  return `${m.toFixed(0)} m`;
-}
 
 export class App {
   static async create(canvas, context, progress) {
@@ -101,6 +92,7 @@ export class App {
       onLevel: (k) => this.gotoLevel(k),
       onMoonView: () => this.toggleMoonView(),
       onZoom: factor => this.zoom(1 / factor),
+      onZoomTo: metres => this.zoomTo(metres),
       onRecenter: () => this.recenter(),
       onCapture: () => this.saveImage(),
       getViewName: () => this.earthBlend
@@ -581,8 +573,7 @@ export class App {
   zoomTo(metres, px = null, py = null) {
     if (!Number.isFinite(metres)) return;
     const earth = this.focusId === 'earth';
-    const min = earth ? MIN_HEIGHT : this.zoomLimits().min;
-    const max = earth ? MAX_DISTANCE - SURFACE_RADIUS : MAX_DISTANCE;
+    const { min, max } = earth ? EARTH_RANGE : this.zoomLimits();
     const target = Math.max(min, Math.min(max, metres));
     this.fitView = this.camTrace = this._pendingCity = this.surf.trace = null;
     this.panVel.x = this.panVel.y = 0;
@@ -1311,21 +1302,19 @@ export class App {
       1 - THREE.MathUtils.smoothstep(this.cam.distance - SURFACE_RADIUS, EXIT_HEIGHT, 2 * EXIT_HEIGHT);
     this.applyEarthFade(fade * extent);
 
-    // 保持镜头光轴指向天体，通过偏轴投影为两侧简介、导航或窄屏的上下控件留白。
+    // 保持镜头光轴指向天体，通过偏轴投影为上下两侧的导航控件留白。
     // 全景按视野大小逐渐留出导航区，地表恢复居中投影。
     const c = this.solar.camera;
     const w = innerWidth, h = innerHeight;
     const ratio = this.cam.distance / BODY_BY_ID[this.focusId].radius;
     const framing = (this.earthBlend ? 0 : 1 - b) * (1 - THREE.MathUtils.smoothstep(ratio, 10, 45))
                   * THREE.MathUtils.smoothstep(ratio, this.focusId === 'earth' ? 2.55 : 1.45, 3.2);
-    const side = this.layers.get('uiInfo') && !this.ui.infoClosed;
     const wide = (1 - b) * THREE.MathUtils.smoothstep(this.cam.distance, 1e10, 1e11);
-    const dx = this.ui.immersive || !side ? 0 : (framing + 0.4*wide) * this.frame.dx;
     const dy = this.ui.immersive || !this.layers.get('uiLevels') ? 0 : (framing + wide) * this.frame.dy;
-    if (dx || dy) {
+    if (dy) {
       const v = c.view;
-      if (!v?.enabled || v.offsetX !== -dx || v.offsetY !== -dy || v.width !== w || v.height !== h) {
-        c.setViewOffset(w, h, -dx, -dy, w, h);
+      if (!v?.enabled || v.offsetY !== -dy || v.width !== w || v.height !== h) {
+        c.setViewOffset(w, h, 0, -dy, w, h);
       }
     } else if (c.view?.enabled) c.clearViewOffset();
     c.updateMatrixWorld();
@@ -1354,15 +1343,16 @@ export class App {
   updateHUD() {
     const d = this.cam.distance;
     const fov = 2 * d * Math.tan(HALF_FOV) * innerWidth / innerHeight;
-    const span = viewSpan(this.zoomMeters() / (this.earthBlend ? Math.cos(this.surf.tilt) : 1), innerWidth, innerHeight);
+    const metres = this.zoomMeters();
+    const span = viewSpan(metres / (this.earthBlend ? Math.cos(this.surf.tilt) : 1), innerWidth, innerHeight);
     const surface = this.surfBlend > 0.5;
 
     const levelKey = surface ? 'surface' :
       overviewLevel(d, this.frame.overviewScale) || (this.focusId === 'earth' ? 'earth' : null);
 
     let levelName;
-    if (surface) levelName = '地球地表';
-    else if (levelKey === 'earth') levelName = '地球';
+    if (surface) levelName = metres >= 1e5 ? '近地空间' : metres >= 1e4 ? '高空' : '地表';
+    else if (levelKey === 'earth') levelName = metres > 1e8 ? '地月空间' : '地球近景';
     else if (levelKey) levelName = LEVELS[levelKey].name;
     else levelName = this.solar.bodies.get(this.focusId)?.isMoon ? '卫星近景' : this.focusId === 'sun' ? '恒星近景' : '天体近景';
 
@@ -1373,7 +1363,8 @@ export class App {
       const mpp = 2 * alt * Math.tan(HALF_FOV) / (innerHeight * Math.cos(c.tilt));
       this.ui.setMapScale(mpp, c.heading);
       const lonNorm = wrapLongitude(c.lon);
-      const mppTxt = mpp >= 1000 ? `${(mpp / 1000).toFixed(mpp >= 10000 ? 0 : 1)} km/px` : `${mpp.toFixed(mpp >= 10 ? 0 : 1)} m/px`;
+      const mppTxt = mpp >= 1000 ? `${(mpp / 1000).toFixed(mpp >= 10000 ? 0 : 1)} km/px`
+        : `${mpp.toFixed(mpp >= 10 ? 0 : mpp >= 1 ? 1 : 2)} m/px`;
       // 当地视太阳时 + 太阳高度角（真实时刻）
       if (this.jd != null) {
         const ss = this.earth.solarState(this.jd);
@@ -1398,27 +1389,27 @@ export class App {
       // 盘面超出默认取景范围时只给界面边缘加深底色，不影响场景、照片和分享参数。
       closeUp: !surface && !!body && 2 * body.radius * innerWidth > fov * portraitDiameter(body, this.frame),
       geo, solar,
-      logFrac: surface ? 1 : (Math.log10(d) - 5) / (Math.log10(2.2e13) - 5),
+      metres, range: this.focusId === 'earth' ? EARTH_RANGE : this.zoomLimits(),
+      frame: this.frame, body,
       surface
     });
     this.ui.setActiveLevel(levelKey);
     this.ui.setTime(this.jd);
     this.ui.setRefine(surface && this.detail.busyState);
 
-    // 保持面板和轨道小图同步，包括暂停时在紧凑视图中展开资料。
+    // 只在资料展开时更新轨道小图和实时读数。
     const rec = this.solar.bodies.get(this.focusId);
-    if (this.layers.get('uiInfo') && rec) {
+    if (this.ui.activePanel?.id === 'detail-panel' && rec) {
       const p = rec.root.position;
       const earth = this.solar.bodies.get('earth').root.position;
       const sun = this.focusId === 'sun';
       const parent = rec.isMoon ? this.solar.bodies.get(rec.body.parent) : null;
-      const distance = parent ? p.distanceTo(parent.root.position) : sun ? earth.length() : p.length();
-      const label = parent ? '距' + parent.body.name : sun ? '距地球' : '距太阳';
       const solar = ((sun ? earth.length() : p.length()) / AU).toFixed(3) + ' AU';
       const live = sun ? '距地球 ' + solar : '距太阳 ' + solar +
         (this.focusId !== 'earth' ? ' · 距地球 ' + fmtDistance(p.distanceTo(earth)) : '');
       const phase = rec.moonData ? lunarPhase(rec.moonData, earth) : null;
-      this.ui.setInfoLive(live, label, fmtDistance(distance), this.jd, phase, this.cam.fromEarth);
+      const parentDist = parent ? '距' + parent.body.name + ' ' + fmtDistance(p.distanceTo(parent.root.position)) + ' · ' : '';
+      this.ui.setInfoLive(parentDist + live, this.jd, phase, this.cam.fromEarth);
     }
   }
 
@@ -1500,8 +1491,12 @@ export class App {
         cls: isMoon ? 'moon' : id === 'earth' ? 'earth' : id === 'sun' ? 'sun' : t === 'dwarf' ? 'dwarf' : t === 'minor' ? 'minor' : t === 'comet' ? 'comet' : ''
       });
     }
-    // 标签防重叠：按优先级（太阳→行星→矮行星→小行星→彗星→卫星）保留，焦点始终保留
-    items.sort((a,b) => Number(b.id === this.focusId) - Number(a.id === this.focusId));
+    // 内行星挤在日面光斑里时，中央亮点标注太阳。独立分辨后恢复目标优先。
+    const star = items.find(item => item.id === 'sun');
+    const focus = items.find(item => item.id === this.focusId);
+    const unresolved = star && focus && Math.hypot(focus.x-star.x,focus.y-star.y) < 21;
+    const first = unresolved ? 'sun' : this.focusId;
+    items.sort((a,b) => Number(b.id === first) - Number(a.id === first));
     this.ui.updateLabels(items);
   }
 

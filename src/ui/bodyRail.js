@@ -32,7 +32,7 @@ export function bodyRail() {
         `<button type="button" class="map-toggle" data-map="${id}"><span class="map-check">${ICONS.check}</span>${name}</button>`).join('')}
     </div>
     <button type="button" id="all-bodies" class="body-choice" aria-controls="explore-panel" title="浏览全部天体">
-      <span class="portrait">${ICONS.menu}</span><span>全部</span>
+      <span class="portrait">${ICONS.menu}</span><span>目录</span>
     </button>
   </nav>`;
 }

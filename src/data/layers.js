@@ -29,7 +29,7 @@ export const LAYERS = [
   // 界面元素
   { id:'uiBrand',    name:'品牌标题',     group:'界面元素', default:true  },
   { id:'uiHud',      name:'尺度仪表',     group:'界面元素', default:true  },
-  { id:'uiInfo',     name:'信息卡片',     group:'界面元素', default:true  },
+  { id:'uiInfo',     name:'天体资料',     group:'界面元素', default:true  },
   { id:'uiTime',     name:'时间轴',       group:'界面元素', default:true  },
   { id:'uiLevels',   name:'层级导航',     group:'界面元素', default:true  },
   { id:'uiHelp',     name:'操作帮助',     group:'界面元素', default:true  }

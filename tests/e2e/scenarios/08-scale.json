@@ -7,6 +7,7 @@
     {"type":"key","key":"r","code":"KeyR","vk":82},
     {"type":"settle"},
     {"type":"check","label":"全景短边约 131 AU，分享保留地球焦点和取景方式","expr":"(()=>{const a=__solarApp;const p=new URLSearchParams(a.stableView());return a.focusId==='earth'&&document.getElementById('h-fov').textContent==='131 AU'&&p.get('focus')==='earth'&&p.get('view')==='solar'&&p.get('fit')==='1'})()","expect":true},
+    {"type":"check","label":"未分离的中心光斑标为太阳，缩放目标单独指示","expr":"__solarApp.ui.labelVisible('sun')&&!__solarApp.ui.labelVisible('earth')&&document.getElementById('h-target').textContent==='地球'","expect":true},
     {"type":"eval","expr":"(()=>{const a=__solarApp,s=a.solar,e=s.bodies.get('earth'),mesh=a.detail.mesh;window.__route=[];window.__watch=true;function record(){if(!__watch)return;const h=(s.sceneShift||s.camera.position).distanceTo(e.root.position)-e.body.radius-20;__route.push({h,b:a.surfBlend,ok:a.focusId==='earth'&&a.detail.mesh===mesh&&!s.renderer.getContext().isContextLost()&&(h>1e8||e.mesh.visible||a.detail.group.visible)});requestAnimationFrame(record)}record()})()","print":false},
     {"type":"wheel","dy":-320,"repeat":72},
     {"type":"settle"},

@@ -25,8 +25,6 @@ function header() {
       <div id="suggest" class="glass" role="listbox" aria-label="搜索建议"></div>
     </div>
     <div id="top-right">
-      <button id="explore-btn" class="icon-btn" type="button" aria-expanded="false" aria-controls="explore-panel">
-        天体目录 ${ICONS.down}</button>
       ${button('layer-btn', 'layers', '图层与筛选 (L)', '图层', 'layer-panel')}
       ${button('library-btn', 'bookmark', '我的收藏 (B)', '收藏', 'library')}
       ${button('share-btn', 'share', '复制当前视角 (U)', '分享')}
@@ -36,43 +34,26 @@ function header() {
 }
 
 function info() {
-  return `<aside id="info-card" aria-label="当前天体">
-    <div class="ic-title">
-      <h2 id="ic-name"></h2>
-      <button class="ic-close" id="ic-close" type="button" title="收起资料" aria-label="收起资料">${ICONS.back}</button>
+  return `<div id="hud" role="group" aria-label="画面读数">
+    <div class="hud-cell h-level"><span>层级</span><b id="h-level"></b></div>
+    <button class="hud-cell" id="details-btn" type="button" aria-expanded="false" aria-controls="detail-panel">
+      <span>目标</span><b id="h-target"></b>${ICONS.info}
+    </button>
+    <div class="hud-cell h-fov" title="画面短边在目标处的宽度"><span>视场</span><b id="h-fov"></b></div>
+  </div>
+  <button type="button" id="primary-action"></button>
+  <section class="panel glass" id="detail-panel" role="dialog" aria-label="天体资料" aria-hidden="true">
+    <div class="panel-head">
+      <h2><span id="ic-sign" aria-hidden="true"></span><span id="ic-name"></span><span id="detail-en" lang="en"></span></h2>
+      <button class="ic-close" id="detail-close" type="button" data-close aria-label="关闭天体资料">${ICONS.close}</button>
     </div>
-    <div class="ic-caption">
-      <span id="ic-sign" aria-hidden="true"></span><span id="ic-en" lang="en"></span><span id="ic-badge"></span>
-    </div>
-    <div id="ic-key"></div>
-    <div class="ic-orbit">
+    <div class="panel-body">
+      <div id="ic-badge"></div>
+      <p id="detail-desc"></p>
       <button type="button" id="orbit-map" title="查看公转轨道" aria-label="查看公转轨道" hidden>
         <canvas width="840" height="352" aria-hidden="true"></canvas>
         <span>查看轨道 ${ICONS.diagonal}</span>
       </button>
-      <div id="ic-distance"><span></span><b></b></div>
-    </div>
-    <nav id="system-scales" aria-label="行星轨道范围">
-      <button type="button" data-level="inner">内行星</button>
-      <button type="button" data-level="outer">外行星</button>
-      <button type="button" data-level="solar">太阳系</button>
-    </nav>
-    <div class="ic-actions">
-      <button type="button" id="primary-action"></button>
-      <button type="button" id="details-btn" aria-expanded="false" aria-controls="detail-panel">天体资料 ${ICONS.arrow}</button>
-    </div>
-  </aside>
-  <div id="compact-info">
-    <button id="ic-restore" type="button" aria-controls="info-card" title="显示天体信息"></button>
-    <button id="compact-action" type="button"></button>
-  </div>
-  <section class="panel glass" id="detail-panel" role="dialog" aria-label="天体资料" aria-hidden="true">
-    <div class="panel-head">
-      <h2><span id="detail-name"></span><span id="detail-en" lang="en"></span></h2>
-      <button class="ic-close" id="detail-close" type="button" data-close aria-label="关闭天体资料">${ICONS.close}</button>
-    </div>
-    <div class="panel-body">
-      <p id="detail-desc"></p>
       <button type="button" id="lunar-phase" aria-pressed="false" hidden>
         <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
           <circle cx="20" cy="20" r="18" stroke="#636b78" fill="#212934"/>
@@ -93,18 +74,21 @@ function info() {
 }
 
 function viewTools() {
-  return `<div id="lens">
-    <div id="hud">
-      <div class="hud-cell h-subject"><span id="h-level">地球</span><span id="h-target">地球</span></div>
-      <div class="hud-cell h-fov"><span>视场</span><span id="h-fov"></span></div>
-      <div id="h-geo-cell" class="hide"><span id="h-geo"><span id="h-loc"></span> <span id="h-sun"></span></span></div>
-      <span id="refine-badge" aria-hidden="true"><i></i>地形细化中</span>
+  return `<div id="h-geo-cell" class="hide">
+    <span id="h-geo"><span id="h-loc"></span> <span id="h-sun"></span></span>
+    <span id="grid-note" title="高程数据按 0.1° 采样，纹理细节由程序生成">高程格网 0.1°</span>
+    <span id="refine-badge" aria-hidden="true"><i></i>地形细化中</span>
+  </div>
+  <div id="zoom-tools" class="tool-set" role="group" aria-label="缩放">
+    ${button('zoom-out','minus','缩小 (−)')}
+    <div id="scale-progress">
+      <div id="scale-ticks" aria-hidden="true"></div>
+      <div id="scale-marks"></div>
+      <input id="scale-range" type="range" min="0" max="10000" value="0" step="1" aria-label="对数缩放">
+      <div id="scale-thumb" aria-hidden="true"></div>
+      <output id="scale-value" for="scale-range" aria-live="off"></output>
     </div>
-    <div id="zoom-tools" class="tool-set" role="group" aria-label="缩放">
-      ${button('zoom-in','plus','放大 (+)')}
-      <div id="scale-progress" aria-hidden="true"><div id="scale-thumb"></div></div>
-      ${button('zoom-out','minus','缩小 (−)')}
-    </div>
+    ${button('zoom-in','plus','放大 (+)')}
   </div>
   <div id="view-tools" class="tool-set" role="group" aria-label="视角控制">
     ${button('recenter','locate','重新聚焦 (F)')}

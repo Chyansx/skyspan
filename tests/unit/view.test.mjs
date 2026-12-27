@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LEVELS, MIN_HEIGHT, ENTER_HEIGHT, EXIT_HEIGHT, SURFACE_RADIUS, advanceZoom, viewSpan, surfaceZoom, surfaceHeight } from '../../src/core/scale.js';
+import { LEVELS, MIN_HEIGHT, ENTER_HEIGHT, EXIT_HEIGHT, SURFACE_RADIUS, EARTH_RANGE, scaleFraction, metresAt, advanceZoom, viewSpan, surfaceZoom, surfaceHeight } from '../../src/core/scale.js';
 import { OBLIQUITY, AU } from '../../src/data/constants.js';
 import { LayerManager } from '../../src/data/layers.js';
 import { BODY_BY_ID } from '../../src/data/bodies.js';
@@ -129,6 +129,9 @@ test('全景到地表按相同短边度量，慢帧和交界反向仍逐帧连�
         const next = advanceZoom(height, target, i%3 === 0 ? 0.15 : 1/90);
         assert.ok((next-height)*direction > 0 && (target-next)*direction >= 0);
         assert.ok(Math.abs(Math.log(next/height)) < 0.322);
+        const tick = scaleFraction(next, EARTH_RANGE);
+        assert.ok(tick >= 0 && tick <= 1);
+        assert.ok(Math.abs(metresAt(tick, EARTH_RANGE)/next-1) < 1e-12);
         if (next <= EXIT_HEIGHT) assert.ok(Math.abs(surfaceHeight(surfaceZoom(next)) - next) < 1e-7);
         height = next;
       }
