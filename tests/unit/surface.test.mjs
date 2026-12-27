@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { placeLabels, placeProbe } from '../../src/ui/labels.js';
 import * as THREE from 'three';
-import { EARTH_R, SHELL, EarthDetail, earthFrame, surfaceWindow, windowCovers } from '../../src/render/EarthDetail.js';
+import { EARTH_R, SHELL, EarthDetail, earthFrame, surfaceWindow, coversFootprint } from '../../src/render/EarthDetail.js';
 import { createPatchJob, stepPatchJob } from '../../src/render/patchCore.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG, decodeElevBytes } from '../../src/data/elevation.js';
-import { setElevGrid, elevationAt, realElevation, localRelief } from '../../src/core/terrain.js';
+import { setElevGrid, elevationAt, realElevation, localRelief, landFineDetail, seafloorDetail } from '../../src/core/terrain.js';
 
 const footprint = (lat, lon, alt, aspect, tilt = 0, heading = 0) => {
   const st = {lat, lon, alt, aspect, tilt, heading, h: 900, w: 900*aspect};
@@ -20,7 +20,7 @@ test('极区、倾斜和近地窗口均覆盖自身，同一块纹理能跨日�
         for (const tilt of [0,0.31,1.2]) {
           const w = footprint(lat, 179.99, alt, aspect, tilt, 0.4);
           assert.ok(w.tw <= 2048 && w.th <= 2048 && w.pxPerDeg > 0);
-          assert.ok(windowCovers(w,w,false), JSON.stringify(w));
+          assert.ok(coversFootprint(w,w), JSON.stringify(w));
           assert.ok(w.latMin >= -90 && w.latMax <= 90);
         }
       }
@@ -28,9 +28,11 @@ test('极区、倾斜和近地窗口均覆盖自身，同一块纹理能跨日�
   }
   const west = footprint(12, -179.97, 250000, 1.65);
   const east = footprint(12, 179.97, 250000, 1.65);
-  assert.ok(windowCovers(west, east, false));
-  assert.ok(!windowCovers(west, footprint(12, 170, 250000, 1.65), false));
-  assert.ok(!windowCovers(west, footprint(12, 179.97, 5000, 1.65), false));
+  assert.ok(coversFootprint(west, east));
+  assert.ok(!coversFootprint(west, footprint(12, 170, 250000, 1.65)));
+  const close = footprint(12, 179.97, 5000, 1.65);
+  assert.ok(coversFootprint(west, close));
+  assert.ok(!coversFootprint(close, west));
 });
 
 test('倾斜镜头从地表过渡到地平线，球面贴图覆盖可见交点并保留近景细节', () => {
@@ -126,4 +128,21 @@ test('格陵兰冰盖图层可独立关闭，关闭后保留地形设色', () =>
   assert.ok(bare.hs.some(h => h > 1500) && bare.hs.some(h => h < -500));
   assert.ok(ice.types.every((t, i) => t >= 3 || t === bare.types[i]));
   assert.notDeepEqual(ice.img.data, bare.img.data);
+});
+
+test('高倍起伏跨过日界线，预览与完整窗口在雪面也保留层次', () => {
+  setElevGrid(decodeElevBytes(readFileSync(new URL('../../public/data/elevation.bin',import.meta.url))));
+  for (const mpp of [0.1, 10, 320]) {
+    const land = lon => landFineDetail(lon, 45, 1000, mpp);
+    const sea = lon => seafloorDetail(lon, -20, -3000, mpp);
+    assert.ok(Math.abs(land(180)-land(-180)) < 1e-6);
+    assert.ok(Math.abs(sea(180)-sea(-180)) < 1e-6);
+  }
+  for (const q of [0.35,1]) {
+    const p = createPatchJob({lon:86.925, lat:27.988, zoom:220000, pxPerRad:6e7, w:320, h:180, q});
+    stepPatchJob(p,Infinity);
+    const green = p.img.data.filter((_,i) => i%4===1);
+    assert.ok(new Set(green).size > 12);
+    assert.ok(!green.includes(255), '雪面已大面积溢出色域');
+  }
 });

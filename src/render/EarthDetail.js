@@ -62,10 +62,13 @@ export function surfaceWindow(cov, st) {
   };
 }
 
-export function windowCovers(current, next, moving) {
+export function coversFootprint(current, next) {
   if (!current || current.latMax < next.north || current.latMin > next.south) return false;
   const off = Math.abs(((next.cLon - current.cLon + 540) % 360) - 180);
-  if (current.degLon < 360 && off + next.longitudeSpan > current.degLon / 2) return false;
+  return current.degLon >= 360 || off + next.longitudeSpan <= current.degLon / 2;
+}
+
+function enoughResolution(current, next, moving) {
   const ratio = current.pxPerDeg / next.pxPerDeg;
   return ratio >= (moving ? 0.64 : 0.91) && ratio <= 1.5;
 }
@@ -209,11 +212,14 @@ export class EarthDetail {
     const next = surfaceWindow(this.coverage(st), st);
     const now = performance.now();
     const jdb = this.layers.get('dayNight') ? Math.round(st.jd * 500) : 0;
-    const needWindow = this._dirty || !windowCovers(this.win, next, st.busy);
+    // 允许暂时放大已有纹理，但不能让镜头看到网格边缘之外的空白。
+    const uncovered = !coversFootprint(this.win, next);
+    const needWindow = this._dirty || uncovered || !enoughResolution(this.win, next, st.busy);
     const em = this.earth;
     em.quality = st.busy ? 0.35 : 1;
     let waiting = needWindow;
-    if (needWindow && (!this.win || (now - this._lastBuild >= 48 && now - this._dirtyAt >= 75))) {
+    const due = now - this._lastBuild >= 48 && now - this._dirtyAt >= 75;
+    if (needWindow && (!this.win || (uncovered && st.visible) || due)) {
       this.win = next;
       this._lastBuild = now;
       this._dirty = false;

@@ -1,5 +1,5 @@
 // 地表高程视图补丁计算核心（纯计算，无 DOM/Canvas 依赖）：
-// 主线程分帧回退（stepPatchJob，budgetMs=7）与 Worker 离线整块计算（budgetMs=Infinity）共用同一份代码，
+// 主线程分帧回退（stepPatchJob，budgetMs=7）与 Worker 分段计算共用同一份代码，
 // 保证两路输出逐像素一致。
 import { getLandPolygons, getIcePolygons, getLakePolygons } from '../data/coastlines.js';
 import { elevationColorLUT, realElevation, landElevation, oceanDepth, landFineDetail, seafloorDetail } from '../core/terrain.js';
@@ -8,12 +8,20 @@ import { rasterTypes } from './raster.js';
 
 export const PATCH_MAX_PX = 1800000;
 
+// 雪面同时接收坡度着色与积雪色。高光柔和压缩，保留亮面起伏。
+function tone(v) {
+  return v < 196 ? v : 196 + 59*(v-196)/(v-137);
+}
+
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 /** 建立补丁计算任务：扫描线矢量掩膜（快）+ 像素缓冲 */
 export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q, ice = true }) {
   const t0 = nowMs();
-  const budget = PATCH_MAX_PX * (q < 0.99 ? 0.35 : 1);
+  // 千米以下视野的粗预览若只采真实格网，屏幕会退化成一片纯色。
+  // 减少预览像素，仍保留在该分辨率下能辨认的地形频带。
+  const near = pxPerRad > 60000;
+  const budget = q >= 0.99 ? PATCH_MAX_PX : near ? 48000 : 250000;
   const scale = Math.min(1.05, Math.sqrt(budget / Math.max(1, w * h)));
   const pw = Math.max(4, Math.ceil(w * scale));
   const ph = Math.max(4, Math.ceil(h * scale));
@@ -30,7 +38,7 @@ export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q, ice = true }
 
   const hs = new Float32Array(pw * ph);
   return {
-    lon, lat, zoom, pxPerRad, w, h, q, pw, ph, scale, types, hs,
+    lon, lat, zoom, pxPerRad, w, h, q, near, pw, ph, scale, types, hs,
     img: { data: new Uint8ClampedArray(pw * ph * 4), width: pw, height: ph },
     phase: 0, row: 0, t0
   };
@@ -49,19 +57,20 @@ export function stepPatchJob(j, budgetMs = 7) {
   // ---- 阶段 0：逐像素真实高程采样（双三次格网 + 细节噪声，按类型分支） ----
   if (j.phase === 0) {
     const cellDeg = 1 / (s * scale);
-    const coarse = j.q < 0.99 || cellDeg >= ELEV_DEG;
+    const coarse = (j.q < 0.99 && !j.near) || cellDeg >= ELEV_DEG;
     while (j.row < ph) {
       const y = j.row;
       const lat = camLat - ((y + 0.5) / scale - screenH / 2) / s;
       const laOk = Math.max(-89.99, Math.min(89.99, lat));
-      const mpp = cellDeg * 111320 * Math.max(0.02, Math.cos(laOk * Math.PI / 180));
+      // 经纬等距纹理的南北采样间距较大，按它裁掉会混叠的高频。
+      const mpp = cellDeg * 111320;
       const base = y * pw;
       for (let x = 0; x < pw; x++) {
         const lonRaw = camLon + ((x + 0.5) / scale - screenW / 2) / s;
         const lon = ((lonRaw + 540) % 360) - 180;
         const tp = types[base + x];
         if (coarse) {
-          // 预览和格网尺度的远景只做双三次插值，避免在山体阴影中出现方格。
+          // 格网尺度的远景和大范围预览只做双三次插值，避免在山体阴影中出现方格。
           const h = realElevation(lon, laOk);
           hs[base+x] = tp === 2 || tp === 4 ? 0 : tp === 0 ? Math.min(0,h) : Math.max(0,h);
         } else if (tp === 2 || tp === 4) {
@@ -151,8 +160,9 @@ export function stepPatchJob(j, budgetMs = 7) {
           // 图像 y 轴向南。东、南两侧抬高时，受光坡面朝向西北。
           const illum = (gx * 0.8 + gy * 0.6) * exaggeration;
           const curv = (xl + xr + yu + yd - 4 * h) / (4 * rowMpp);
-          shade = 1 + Math.max(-0.44, Math.min(0.48, illum)) + Math.max(-0.15, Math.min(0.13, curv * 0.85));
-          shade = Math.max(0.5, Math.min(1.42, shade));
+          // 用归一化法向压缩陡坡高光。凹点的平均邻高更大，应压暗。
+          shade = 1 + illum / Math.sqrt(1 + 5 * illum * illum)
+            - Math.max(-0.09, Math.min(0.13, curv * 0.78));
           // 裸岩：很陡的坡面（约 30° 以上）植被难以附着，向岩灰色轻微过渡
           const rock = smooth(0.58, 1.6, slope) * 0.58;
           if (rock > 0.01) {
@@ -185,9 +195,9 @@ export function stepPatchJob(j, budgetMs = 7) {
           // 海底地形阴影：极弱的方向光照，保留水深设色为主
           shade = Math.max(0.76, Math.min(1.24, 1 + (gx * 0.72 + gy * 0.55) * exaggeration * 0.55));
         }
-        d[i] = cr * shade;
-        d[i + 1] = cg * shade;
-        d[i + 2] = cb * shade;
+        d[i] = tone(cr * shade);
+        d[i + 1] = tone(cg * shade);
+        d[i + 2] = tone(cb * shade);
         d[i + 3] = 255;
       }
       j.row++;

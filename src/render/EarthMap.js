@@ -84,6 +84,12 @@ export class EarthMap {
     this.w = tw; this.h = th;
     this.cam.lon = cLon; this.cam.lat = cLat;
     this.cam.zoom = pxPerDeg * 360 / Math.min(tw, th);
+    // 移动到另一个窗口时，不让几秒钟的精细绘制挡住新位置的首帧预览。
+    const job = this._wjob;
+    if (job?.q === 1 && job.baseKey !== this.patchBaseKey()) {
+      this._worker.postMessage({ cancel: job.id });
+      this._wjob = null;
+    }
   }
 
   /** 每弧度多少屏幕像素 */
@@ -337,11 +343,12 @@ export class EarthMap {
           w.onerror = w.onmessageerror = () => this.workerFailed();
           w.onmessage = ({ data }) => {
             const current = this._wjob;
-            if (!data.ok || !current || data.id !== current.id) {
+            // 任务可能在取消消息到达前刚好完成，旧结果不影响正在工作的线程。
+            if (data.id !== current?.id) {
               data.bitmap?.close();
-              this.workerFailed();
               return;
             }
+            if (!data.ok) return this.workerFailed();
             this._wjob = null;
             this.finishPatch(current, data.bitmap, data.ms);
           };
@@ -630,8 +637,12 @@ export class EarthMap {
 
   drawGraticule(ctx) {
     const z = this.cam.zoom;
-    const step = z < 2.5 ? 30 : z < 8 ? 10 : z < 30 ? 5 : z < 120 ? 1 : z < 600 ? 0.25 : 0.05;
     const s = this.pxPerRad * Math.PI / 180;
+    // 高倍时继续采用 1、2、5 的十进制经纬间隔，避免百米视野只剩单根格线。
+    const target = 165/s;
+    const unit = 10 ** Math.floor(Math.log10(target));
+    const fine = unit * (target/unit < 1.5 ? 1 : target/unit < 3.5 ? 2 : target/unit < 7.5 ? 5 : 10);
+    const step = z < 2.5 ? 30 : z < 8 ? 10 : z < 30 ? 5 : z < 120 ? 1 : z < 600 ? 0.25 : Math.min(0.05, fine);
     const lonMin = this.cam.lon - (this.w / 2) / s - step;
     const lonMax = this.cam.lon + (this.w / 2) / s + step;
     const latMin = this.cam.lat - (this.h / 2) / s - step;

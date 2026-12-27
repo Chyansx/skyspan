@@ -3,6 +3,7 @@
 // 陆地/湖泊/冰川类型由 Natural Earth 1:10m 多边形 evenodd 精确判定（1° 网格索引）
 // 说明：0.1° 格网（约 11 km 格距，5 m 量化）；测点海拔/水深主值来自真实高程数据。
 import { getLandPolygons, getLakePolygons } from '../data/coastlines.js';
+import { DEG, EARTH_RADIUS } from '../data/constants.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG } from '../data/elevation.js';
 
 // ---------- 真实高程格网 ----------
@@ -82,22 +83,23 @@ export function realElevation(lon, lat) {
 }
 
 // ---------- 2D 值噪声细节（确定性，整数哈希实现，比三角函数哈希快约 3 倍） ----------
-function hash(x, y) {
-  let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263)) | 0;
+// 三维值噪声直接取样于单位球。经线在极区收敛，±180° 共用同一列地形。
+function hash(h) {
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
-function valueNoise(x, y) {
-  const ix = Math.floor(x), iy = Math.floor(y);
-  const fx = x - ix, fy = y - iy;
-  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
-  const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
-  return a * (1 - ux) * (1 - uy) + b * ux * (1 - uy) + c * (1 - ux) * uy + d * ux * uy;
+function fade(t) { return t*t*t * (t*(t*6 - 15) + 10); }
+function noisePlane(key, u, v) {
+  const a = hash(key), b = hash((key + 374761393) | 0);
+  const c = hash((key + 668265263) | 0), d = hash((key + 1043026656) | 0);
+  return (a + (b-a)*u)*(1-v) + (c + (d-c)*u)*v;
 }
-function fbm(x, y, oct = 5) {
-  let s = 0, a = 0.5, f = 1;
-  for (let i = 0; i < oct; i++) { s += a * valueNoise(x * f, y * f); f *= 2.07; a *= 0.5; }
-  return s;
+function noise3(x,y,z) {
+  const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
+  const u = fade(x-i), v = fade(y-j), w = fade(z-k);
+  const key = (Math.imul(i,374761393) + Math.imul(j,668265263) + Math.imul(k,1442695041)) | 0;
+  const a = noisePlane(key,u,v), b = noisePlane((key + 1442695041) | 0,u,v);
+  return a + (b-a)*w;
 }
 
 // ---------- 陆地/湖泊精确判定（Natural Earth 原始矢量多边形 + 1° 空间网格索引） ----------
@@ -273,83 +275,69 @@ export function lakeSurfaceElevation(lon, lat) {
 }
 
 // ---------- 高程接口 ----------
-/** 陆地高程（米）：真实格网 + 分形细节（山地起伏大、平原细腻） */
+/** 低频起伏在轨道和近地纹理中共用。只对绘图设色生效。 */
+export function elevationDetail(lon, lat, land, base, oct = 5) {
+  const c = Math.cos(lat * DEG);
+  const x = c*Math.cos(lon * DEG), y = Math.sin(lat * DEG), z = c*Math.sin(lon * DEG);
+  const shore = land && base <= 0;
+  const bands = land && !shore ? oct : Math.min(oct,3);
+  let f = (land ? shore ? 0.8 : 1.6 : 0.9) / DEG;
+  let h = 0, a = 0.5;
+  for (let i = 0; i < bands; i++) {
+    h += a * noise3(x*f+7, y*f+13, z*f+23);
+    f *= 2.07;
+    a *= 0.5;
+  }
+  if (shore) return h * 36;
+  return (h - 0.5) * (land ? 50 + 170 * Math.min(1, base / 3000) : 100);
+}
+
 export function landElevation(lon, lat) {
   const base = realElevation(lon, lat);
-  if (base <= 0) return Math.max(0, base + fbm(lon * 0.8 + 7, lat * 0.8 + 13, 3) * 36);
-  const relief = Math.min(1, base / 3000);                 // 山地细节幅度更大
-  const detail = (fbm(lon * 1.6 + 7, lat * 1.6 + 13, 5) - 0.5) * (50 + 170 * relief);
-  return Math.max(0, base + detail);
+  return Math.max(0, base + elevationDetail(lon, lat, true, base));
 }
 
-/** 海洋深度（负值，米） */
 export function oceanDepth(lon, lat) {
   const base = realElevation(lon, lat);
-  const detail = (fbm(lon * 0.9 + 31, lat * 0.9 + 57, 3) - 0.5) * 100;
-  return Math.min(0, base + detail);
+  return Math.min(0, base + elevationDetail(lon, lat, false, base));
 }
 
-/**
- * 高倍视图细部地形（按当前米/像素合成，仅用于地表视图补丁）：
- * 山地叠加脊状分形（山脊/沟谷），平原叠加弱颗粒，海洋叠加深海丘陵纹理。
- * 基础海拔来自 0.1° 全球高程格网，细部仅在真实分辨率之下补充视觉纹理。
- */
-export function landFineDetail(lon, lat, base, mpp) {
-  if (base <= 0) return 0;
-  // 细节幅度同时取决于真实局部起伏（0.1° 格网邻域高差）与绝对海拔：
-  // 平原/高原面内起伏小 → 保持平滑；山脉、裂谷、岛弧 → 明显起伏
-  const relief = localRelief(lon, lat);
-  const rn = Math.min(1, relief / 1800);
-  const mountain = Math.max(0, Math.min(1, (base - 250) / 2400));
-  const amp = Math.min(1, 0.78 * rn + 0.34 * mountain);
-  if (amp <= 0.02) return 0;
-  // 波长固定在地球表面，缩放只淡入新细节，使山脊在预览、完整补丁和相邻窗口间对齐。
-  // 比纹素还小的频带不采样。旋转每层坐标，削弱格网方向的条纹。
-  let u = lon * 7.1, v = lat * 7.1;
-  let amplitude = 25 + 255 * amp;
-  let h = 0;
-  for (let wavelength = 15634; wavelength > 1 && wavelength > mpp * 1.7; wavelength *= 0.377) {
-    const t = Math.min(1, Math.max(0, (wavelength/mpp - 1.7) / 3.1));
-    const a = valueNoise(u + 17.3, v + 41.7);
-    const b = valueNoise(u * 1.9 + 5.3, v * 1.9 - 1.2);
-    const ridge = 1 - Math.abs((a * 1.5 + b * 0.5) - 1);
-    h += (ridge * ridge - 0.46) * amplitude * (t*t*(3-2*t));
-    const nextU = 2.12*u - 1.59*v + 11.3 + (b-0.5)*1.5;
-    v = 1.59*u + 2.12*v + 17.1 - (a-0.5)*1.5;
-    u = nextU;
-    amplitude *= 0.43;
+// 每个频带只有旋转和等向缩放。把较粗的噪声递归加到坐标上会累积剪切，
+// 在百米视场形成条带。这里粗层只改变细层强度，所有波长均固定在球面上。
+function surfaceRelief(lon, lat, mpp, amplitude, ridge) {
+  const c = Math.cos(lat * DEG);
+  let x = c*Math.cos(lon * DEG), y = Math.sin(lat * DEG), z = c*Math.sin(lon * DEG);
+  let h = 0, weight = 1;
+  for (let length = 14300; length > Math.max(0.28, mpp * 2); length *= 0.416) {
+    const t = Math.min(1, (length/mpp - 2) / 3);
+    const f = EARTH_RADIUS / length;
+    const n = noise3(x*f+17.3, y*f+41.7, z*f+9.1) * 2 - 1;
+    const peak = 0.38 - Math.sqrt(n*n + 0.012);
+    h += (n + (peak - n)*ridge) * weight * amplitude * (t*t*(3-2*t));
+    weight = 1 + peak * 0.8;
+    // 正交变换，避免相邻频带沿同一格轴叠加。
+    const u = (2*x - y + 2*z)/3;
+    const v = (2*x + 2*y - z)/3;
+    z = (-x + 2*y + 2*z)/3;
+    x = u;
+    y = v;
+    amplitude *= 0.46;
   }
   return h;
+}
+
+export function landFineDetail(lon, lat, base, mpp) {
+  if (base <= 0) return 0;
+  const relief = Math.min(1, localRelief(lon,lat)/1800);
+  const mountain = Math.min(1, Math.max(0, (base-250)/2400));
+  const amp = Math.min(1, 0.78*relief + 0.34*mountain);
+  return surfaceRelief(lon,lat,mpp, 10 + 460*amp, 0.35 + 0.53*amp);
 }
 
 export function seafloorDetail(lon, lat, base, mpp) {
   if (base >= 0) return 0;
-  const relief = localRelief(lon, lat);
-  const rn = Math.min(1, relief / 9000);
-  const deep = Math.min(1, -base / 5000);
-  const amp = Math.min(1, 0.35 + 0.45 * deep + 0.5 * rn);
-  let h = 0, amplitude = 44 + 158 * amp;
-  for (let len = 18300; len > 3 && len > mpp * 2; len *= 0.32) {
-    const f = 111000 / len;
-    const n = valueNoise(lon*f + 71.1, lat*f + 23.7);
-    h += (0.5 - Math.abs(2*n - 1)) * amplitude * Math.min(1, (len/mpp - 2) / 3);
-    amplitude *= 0.35;
-  }
-  return h;
-}
-
-/**
- * 细节噪声增量（与 landElevation / 海洋深度函数公式一致）：
- * 供 3D 纹理等批量采样复用已双三次插值好的基础高程，避免逐像素重复插值。
- * 返回可叠加到 base 上的增量，最终由调用方按 land 夹紧到 [0,∞) / (-∞,0]。
- */
-export function elevationDetail(lon, lat, land, base, oct = 5) {
-  if (land) {
-    if (base <= 0) return fbm(lon * 0.8 + 7, lat * 0.8 + 13, 3) * 36;
-    const relief = Math.min(1, base / 3000);
-    return (fbm(lon * 1.6 + 7, lat * 1.6 + 13, oct) - 0.5) * (50 + 170 * relief);
-  }
-  return (fbm(lon * 0.9 + 31, lat * 0.9 + 57, Math.min(oct, 3)) - 0.5) * 100;
+  const amp = Math.min(1, 0.35 + 0.45 * Math.min(1,-base/5000) + localRelief(lon,lat)/18000);
+  return surfaceRelief(lon,lat,mpp, 35 + 136*amp, 0.2);
 }
 
 /**
