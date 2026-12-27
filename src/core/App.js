@@ -16,7 +16,7 @@ import { elevationAt, elevationLabel } from './terrain.js';
 
 import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, overviewLevel, portraitLayout, portraitPose } from './viewState.js';
 // 影响地球二维贴图内容的地表图层：仅这些图层切换时才需重建球面细节窗口
-const EARTH_LAYER_IDS = new Set(['coast', 'rivers', 'ice', 'roads', 'urban', 'graticule', 'elevation', 'dayNight', 'clouds']);
+const EARTH_LAYER_IDS = new Set(['coast', 'rivers', 'ice', 'roads', 'urban', 'graticule', 'elevation', 'dayNight']);
 
 const REDUCE_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LEVELS = {
@@ -58,7 +58,7 @@ export class App {
     this.solar = solar;
     // 地球近地细节：EarthMap 渲染到离屏 Canvas 作为球面纹理，始终以球体呈现
     this._nadTmp = new THREE.Vector3();
-    this.detail = new EarthDetail(this.layers);
+    this.detail = new EarthDetail(this.layers, solar.bodies.get('earth').mat.uniforms);
     this.solar.scene.add(this.detail.group);
     this.earth = this.detail.earth;
 
@@ -1275,13 +1275,13 @@ export class App {
   updateGlobeCamera() {
     this.globePose();
     this.applyGlobePose();
-    // 近地模式下基础球/云层完全淡出（由球面细节补丁单独呈现地球），见 applyEarthFade(1)
+    // 近地模式由球面网格呈现地表，云层按相机高度独立淡出。
     this.applyEarthFade(1);
   }
 
   /**
    * 轨道↔近地连续过渡：两套相机位姿按 surfBlend 插值（位置/朝向线性、near/far 对数），
-   * 基础球与云层淡出、球面细节补丁淡入 —— 任意缩放深度进出都连贯无跳变。
+   * 基础球淡出，球面细节补丁淡入。
    */
   updateBlendCamera(b) {
     this.orbitPose();
@@ -1329,14 +1329,14 @@ export class App {
     c.updateMatrixWorld();
   }
 
-  /** 基础球与云层按过渡系数淡出/淡入（补丁透明度反向同步） */
+  /** 基础球与球面细节补丁按过渡系数交叉淡入淡出。 */
   applyEarthFade(b) {
     const rec = this.solar.bodies.get('earth');
     if (!rec) return;
     const visible = b < 0.995;
     const patchMat = this.detail.mesh.material;
     patchMat.transparent = b > 0.001 && b < 0.995;
-    patchMat.opacity = b;
+    patchMat.uniforms.uFade.value = b;
     if (rec.mesh) {
       const u = rec.mesh.material.uniforms;
       if (u && u.uFade) u.uFade.value = 1 - b;

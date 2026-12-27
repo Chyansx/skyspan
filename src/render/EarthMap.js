@@ -1,6 +1,6 @@
 // 地球近地纹理：按球面窗口合成高程、矢量地物、晨昏线与城市照明。
 // 数据：Natural Earth 1:10m 陆地/湖泊/河流/冰川/建成区/公路 + 0.1° 全球高程/水深格网（Mapzen/AWS Terrain Tiles 重采样，真实数据内嵌）
-// 等距圆柱投影（Equirectangular）；海拔世界图/视图补丁、云层、晨昏线为缓存图层。
+// 等距圆柱投影（Equirectangular）；海拔世界图/视图补丁、晨昏线为缓存图层。
 // 多边形掩膜用扫描线光栅化（raster.js），避免 Canvas2D 大面积 evenodd 填充在软件光栅化下的秒级开销。
 import { getLandPolygons, getLakePolygons, getRivers, decodeNightCities, getIcePolygons, getUrbanPolygons, getRoads } from '../data/coastlines.js';
 
@@ -181,38 +181,6 @@ export class EarthMap {
     return world;
   }
 
-  /** 云层世界图（确定性斑块） */
-  buildCloudWorld() {
-    if (this._cloudWorld) return this._cloudWorld;
-    const w = WORLD_W, h = WORLD_H;
-    const world = document.createElement('canvas');
-    world.width = w; world.height = h;
-    const c = world.getContext('2d');
-    const rnd = mulberry32(998877);
-    const n = 420;
-    for (let i = 0; i < n; i++) {
-      const lon = rnd() * 360 - 180;
-      // 纬度分布稍向赤道/中纬集中
-      const lat = Math.sin((rnd() - 0.5) * Math.PI) * 85;
-      const x = (lon + 180) / 360 * w;
-      const y = (90 - lat) / 180 * h;
-      const r = 10 + rnd() * 60;
-      const a = 0.05 + rnd() * 0.13;
-      const g = c.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, `rgba(255,255,255,${a})`);
-      g.addColorStop(0.6, `rgba(250,252,255,${a * 0.4})`);
-      g.addColorStop(1, 'rgba(255,255,255,0)');
-      c.fillStyle = g;
-      // 横向拉长，模拟纬向云带
-      c.save();
-      c.translate(x, y); c.scale(2.2, 0.85); c.translate(-x, -y);
-      c.fillRect(x - r, y - r, r * 2, r * 2);
-      c.restore();
-    }
-    this._cloudWorld = world;
-    return world;
-  }
-
   get solarSourceChanged() {
     return this.layer('dayNight') && this._dnSource !== ephemeris.de440;
   }
@@ -243,20 +211,17 @@ export class EarthMap {
         const lon = (x + 0.5) / w * 360 - 180;
         const dLon = lon * Math.PI / 180 - lonS;
         const cosZ = cosZBase + cl * clat * Math.cos(dLon);   // 太阳高度角余弦
-        // 三层昼夜过渡（按太阳高度角 cosZ）：民用暮光暖橙带（约 -6°~+1°）、蓝调时刻（约 -13°~-5°）、
-        // 深夜冷海军蓝（保留极弱地表可读性，城市灯光在其上自发光）
-        const night = cosZ < 0 ? Math.min(1, -cosZ / 0.26) : 0;
-        const t1x = (cosZ + 0.045) / 0.062;
-        const t1 = Math.exp(-t1x * t1x);          // 暖橙暮光带
-        const t2x = (cosZ + 0.135) / 0.070;
-        const t2 = Math.exp(-t2x * t2x);          // 蓝调时刻
-        const a = Math.min(0.85, Math.pow(night, 0.62) * 0.77 + t1 * 0.24 + t2 * 0.13);
+        // 从低角度日照平滑过渡到深夜。薄暮只改变暗部色温，避免一圈亮色遮住地貌。
+        const f = Math.min(1, Math.max(0, (0.14 - cosZ) / 0.35));
+        const dusk = (cosZ + 0.028) / 0.065;
+        const twilight = (cosZ + 0.12) / 0.082;
+        const warm = Math.exp(-dusk * dusk);
+        const blue = Math.exp(-twilight * twilight);
         const i = (y * w + x) * 4;
-        // 深夜基色 (4,10,27) → 蓝调 (44,74,136) → 暮光 (255,102,42)
-        d[i] = Math.min(255, 4 + t2 * 40 + t1 * 251);
-        d[i + 1] = Math.min(255, 10 + t2 * 64 + t1 * 92);
-        d[i + 2] = Math.min(255, 27 + t2 * 109 + t1 * 15);
-        d[i + 3] = Math.round(a * 255);
+        d[i] = 4 + blue * 12 + warm * 68;
+        d[i + 1] = 10 + blue * 21 + warm * 22;
+        d[i + 2] = 27 + blue * 39 + warm * 9;
+        d[i + 3] = Math.round(0.77 * f * f * (3 - 2 * f) * 255);
       }
     }
     c.putImageData(img, 0, 0);
@@ -402,11 +367,6 @@ export class EarthMap {
     // 河流与冰面绘制在陆地填色之后，否则关闭海拔图层时会被不透明陆地色覆盖
     if (this.layer('rivers')) this.drawRivers(ctx);
     if (this.layer('ice')) this.drawIce(ctx);
-    if (this.layer('clouds')) {
-      // 云层为世界空间缓存图：放大后会被拉伸成大片模糊色块，故随缩放淡出并在高倍下停用
-      const cz = this.cam.zoom;
-      if (cz < 8) this.drawWorldLayer(ctx, this.buildCloudWorld(), 0.5 * Math.max(0, 1 - Math.max(0, cz - 3) / 5));
-    }
     if (this.layer('dayNight') && this.jd != null) {
       this.drawWorldLayer(ctx, this.buildDayNightWorld(this.jd), 1);
     }

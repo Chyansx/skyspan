@@ -23,7 +23,17 @@ varying vec3 vNormalW;
 varying vec3 vToEye;
 `;
 
+// 轨道地球与地表网格使用相同的掠射光，和外侧大气壳在地平线接合。
+const LIMB = /* glsl */`
+vec3 limbLight(float mu, float d, float day) {
+  float rim = pow(1. - mu, 3.25);
+  vec3 air = vec3(0.29,0.56,0.92) * rim * (0.045 + 0.56 * smoothstep(-0.24,0.51,d));
+  return air + vec3(0.55,0.77,0.92) * pow(1. - mu, 12.) * day;
+}
+`;
+
 export const EARTH_FRAG = /* glsl */`
+${LIMB}
 ${SURFACE}
 ${WEATHER}
 uniform sampler2D uMap;
@@ -58,10 +68,46 @@ void main() {
             + vec3(0.038,0.081,0.147) * day
             + vec3(0.12,0.05,0.020) * dusk;
   float rim = pow(1. - mu, 3.25);
-  vec3 airLight = vec3(0.29,0.56,0.92) * rim * (0.045 + 0.56 * smoothstep(-0.24,0.51,d));
-  airLight += vec3(0.55,0.77,0.92) * pow(1. - mu, 12.) * day;
-  vec3 col = ground + cities + atmo * (0.78 + 0.95*rim) + airLight;
+  vec3 col = ground + cities + atmo * (0.78 + 0.95*rim) + limbLight(mu, d, day);
   gl_FragColor = vec4(col, uFade);
+}
+`;
+
+// 地表网格的局部 Y 轴沿窗口中心的法线。由相对球心的位置恢复每个顶点的法线，
+// 避免用世界坐标相减时损失精度，也不用重复上传法线数组。
+export const DETAIL_VERT = /* glsl */`
+#include <common>
+#include <logdepthbuf_pars_vertex>
+uniform float uRadius;
+varying vec2 vUv;
+varying vec3 vNormalW;
+varying vec3 vToEye;
+void main() {
+  vUv = uv;
+  vNormalW = mat3(modelMatrix) * (position / uRadius + vec3(0.,1.,0.));
+  vec4 mv = modelViewMatrix * vec4(position,1.);
+  vToEye = -mv.xyz * mat3(viewMatrix);
+  gl_Position = projectionMatrix * mv;
+  #include <logdepthbuf_vertex>
+}
+`;
+
+export const DETAIL_FRAG = /* glsl */`
+${SURFACE}
+${LIMB}
+uniform sampler2D uMap;
+uniform bool uDayNight;
+void main() {
+  #include <logdepthbuf_fragment>
+  vec3 n = normalize(vNormalW);
+  float mu = clamp(dot(n,normalize(vToEye)),0.,1.);
+  float d = uDayNight ? dot(n,uSunDir) : 0.85;
+  float day = smoothstep(-0.13,0.25,d);
+  // 地图已经包含日夜设色和自发光，俯视保持原色，掠射时透过更厚的空气。
+  float mist = smoothstep(0.15,1.,1. - mu);
+  vec3 color = texture2D(uMap,vUv).rgb * (1. - mist * 0.48);
+  color += mist * vec3(0.055,0.12,0.24) * (0.06 + 0.84 * day);
+  gl_FragColor = vec4(color + limbLight(mu, d, day), uFade);
 }
 `;
 

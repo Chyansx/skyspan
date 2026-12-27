@@ -297,6 +297,10 @@ export class SolarScene {
       if (body.id === 'earth') {
         rec.clouds = this.buildShell(rec, 1.003, CLOUD_FRAG);
         rec.atmosphere = this.buildShell(rec, 1.14, ATMOSPHERE_FRAG, true);
+        // 云和大气并不随基础球一起隐去；切换地表时保留云带的实际位置与漂移。
+        rec.clouds.material.uniforms.uFade = { value: 1 };
+        rec.atmosphere.material.uniforms.uFade = { value: 1 };
+        rec.clouds.renderOrder = 6;
       }
 
       // 行星环（程序化条带 + 缝隙）
@@ -581,7 +585,8 @@ export class SolarScene {
         }
       }
       const r = rec.body.radius * pixels / dist;
-      const visible = r > 0.85 && (mat.uniforms.uFade?.value ?? 1) > 0.005;
+      const resolved = r > 0.85;
+      const visible = resolved && (mat.uniforms.uFade?.value ?? 1) > 0.005;
       if (visible && root.visible && r > 12 && mat.uniforms.uImpact && !mat.uniforms.uRelief.value) {
         this.impacts ??= buildImpactTexture();
         mat.uniforms.uImpact.value = this.impacts;
@@ -589,8 +594,16 @@ export class SolarScene {
       }
       rec.mesh.visible = visible;
       if (rec.ring) rec.ring.visible = visible;
-      if (rec.atmosphere) rec.atmosphere.visible = visible;
-      if (rec.clouds) rec.clouds.visible = visible && mat.uniforms.uClouds.value;
+      if (rec.clouds) {
+        const altitude = dist - rec.body.radius;
+        const mapClouds = 0.60 * THREE.MathUtils.smoothstep(altitude, 1e6, 8.5e6);
+        const cloud = THREE.MathUtils.lerp(mapClouds, 1, mat.uniforms.uFade.value);
+        const air = THREE.MathUtils.smoothstep(altitude, 3e5, 9e5);
+        rec.clouds.visible = resolved && cloud > 0.005 && mat.uniforms.uClouds.value;
+        rec.clouds.material.uniforms.uFade.value = cloud;
+        rec.atmosphere.visible = resolved && air > 0.005;
+        rec.atmosphere.material.uniforms.uFade.value = air;
+      } else if (rec.atmosphere) rec.atmosphere.visible = visible;
       if (rec.glow) {
         const sun = rec.body.type === 'star';
         const tiny = rec.body.type !== 'planet' && !sun;

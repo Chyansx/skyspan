@@ -6,6 +6,7 @@
 // 图层或时刻变化时才重建；高程补丁在 EarthMap 中分帧渐进计算，主线程不阻塞。
 import * as THREE from 'three';
 import { EarthMap } from './EarthMap.js';
+import { DETAIL_VERT, DETAIL_FRAG } from '../shaders/earth.glsl.js';
 
 export const EARTH_R = 6371000;
 export const SHELL = 20;                    // 细节球壳相对海平面的抬升（米）
@@ -71,7 +72,7 @@ export function windowCovers(current, next, moving) {
 }
 
 export class EarthDetail {
-  constructor(layers) {
+  constructor(layers, { uSunDir, uDayNight }) {
     this.layers = layers;
     // 固定画布尺寸（窗口绘制在左上子矩形），保证 WebGL 纹理尺寸恒定、内容可逐帧上传
     this.canvas = document.createElement('canvas');
@@ -79,7 +80,8 @@ export class EarthDetail {
     this.earth = new EarthMap(this.canvas, layers);
 
     this.texture = new THREE.CanvasTexture(this.canvas);
-    this.texture.colorSpace = THREE.SRGBColorSpace;
+    // 与轨道地球一样，着色器直接使用画布的显示色值。
+    this.texture.colorSpace = THREE.NoColorSpace;
     this.texture.generateMipmaps = false;
     this.texture.minFilter = THREE.LinearFilter;
     this.texture.magFilter = THREE.LinearFilter;
@@ -88,8 +90,13 @@ export class EarthDetail {
 
     this.mesh = new THREE.Mesh(
       new THREE.BufferGeometry(),
-      new THREE.MeshBasicMaterial({
-        map: this.texture, depthTest: true, depthWrite: true,
+      new THREE.ShaderMaterial({
+        name: 'EarthDetail', vertexShader: DETAIL_VERT, fragmentShader: DETAIL_FRAG,
+        uniforms: {
+          uSunDir, uDayNight, uFade: { value: 1 },
+          uMap: { value: this.texture }, uRadius: { value: EARTH_R + SHELL }
+        },
+        depthTest: true, depthWrite: true,
         polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
         toneMapped: false, transparent: false
       })
