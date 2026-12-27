@@ -19,7 +19,8 @@
     "build:portable": "node scripts/portable.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "test": "node --test tests/unit/*.test.mjs",
-    "test:e2e": "node tests/e2e/run.mjs"
+    "test:e2e": "node tests/e2e/run.mjs",
+    "verify:orbits": "node scripts/verify-ephemeris.mjs"
   },
   "dependencies": {
     "astronomy-engine": "^2.1.19",

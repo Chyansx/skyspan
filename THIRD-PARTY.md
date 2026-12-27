@@ -36,6 +36,7 @@
 | 月球自转/天平动 | IAU WGCCRE 2015 月球报告（Archinal et al. 2018；`Report of the IAU Working Group on Cartographic Coordinates and Rotational Elements: 2015`，E1–E13 周期项） | 学术公开模型参数 | 数值公式常量，内嵌于 `src/core/rotation.js`（`moonIAU`） |
 | 地球定向（岁差/章动/UT1−UTC） | IAU 2006 岁差、IAU 2000B 章动、IAU 2006 ERA（经 astronomy-engine `Rotation_EQD_EQJ`/`SiderealTime` 计算）；IERS EOP 20 C04 逐日 UT1−UTC（https://hpiers.obspm.fr/iers/eop/eopc04/ ，1962-01-01 起至表末，0.1 ms 量化） | IAU 决议公开模型；IERS 数据为公开科学数据（引用 IERS EOP 20 C04） | 定向公式经 astronomy-engine 求解；UT1−UTC 逐日差值编码为 Float32 常量，内嵌于 `src/data/eop.js`（约 32 KB），运行期线性插值 |
 | 城市坐标 | 公开地理常识坐标 | 事实数据 | 数值常量，内嵌 |
+| 星历对照样本 | [JPL DE440s](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp)，使用 jplephem 2.24 提取 | JPL 数值资料 | `tests/reference/de440s.json` 仅含 19 个历元的几何位置，供开发对照，随源码分发，不进入应用。提取方法见 [验证说明](docs/verification.md) |
 | DE440 星历接口 | [JPL NAIF 行星星历](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/)、[SPK 文档](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/spk.html) | 可选，使用者自行遵守 JPL 条款 | 开发者可传入 DE440s 文件。仓库及两个发行包均不含 BSP 文件 |
 | 朔望与弦月测试时刻 | [NASA GSFC，2001–2100 年月相表](https://eclipse.gsfc.nasa.gov/phase/phases2001.html) | 公开天文时刻，按 UTC 取整到分钟 | 仅用于测试 |
 
