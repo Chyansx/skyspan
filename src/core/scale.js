@@ -47,6 +47,13 @@ export function fmtDistance(m) {
   return `${m.toFixed(0)} m`;
 }
 
+// 位置取自球面交点，保留足以分辨约十个屏幕像素的小数位。
+// 位数只随视距变化，海拔始终来自同一份 0.1° 格网。
+export function fmtCoordinates(lon, lat, metresPerPixel) {
+  const digits = Math.min(5, Math.max(2, 4 - Math.floor(Math.log10(metresPerPixel))));
+  return `${Math.abs(lat).toFixed(digits)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lon).toFixed(digits)}°${lon >= 0 ? 'E' : 'W'}`;
+}
+
 export const EARTH_RANGE = { min: MIN_HEIGHT, max: MAX_DISTANCE - SURFACE_RADIUS };
 // 大值在上（移动端在左），每个数量级占相同长度。
 export const scaleFraction = (m, range) => Math.log(range.max / m) / Math.log(range.max / range.min);

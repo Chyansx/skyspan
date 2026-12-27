@@ -2,26 +2,33 @@
 const overlaps = (a, b) => a.left < b.right + 4 && b.left < a.right + 4 &&
   a.top < b.bottom + 2 && b.top < a.bottom + 2;
 
-// 地表读数靠近光标时优先向上摆放。沿同一列寻找最近的空隙，避开读数栏和底部控件。
-// 直接用工具栏的边界作为候选位置，避免逐像素搜索，缩放与旋转后使用同一套规则。
+// 先试正上方与正下方。手机横屏时左右两侧的按钮可能分别挡住读数的一角，
+// 取附近控件的边作为候选位置，选择最靠近测点的空位。
 export function placeProbe(x, y, w, h, width, height, obstacles = []) {
   if (w + 16 > width || h + 16 > height) return null;
-  const left = Math.max(8, Math.min(width - w - 8, x - w / 2));
-  const right = left + w;
-  const boxAt = bottom => ({ left, right, top: bottom - h, bottom });
-  const fits = b => b.top >= 8 && b.bottom <= height - 8 && (b.bottom <= y - 12 || b.top >= y + 12) &&
-    !obstacles.some(o => overlaps(o, b));
-  const above = boxAt(Math.max(h + 8, y - 18));
-  if (fits(above)) return above;
-  const below = boxAt(Math.min(height - 8, y + 26 + h));
-  if (fits(below)) return below;
-  let nearest = null, best = Infinity;
+  const preferred = Math.max(8, Math.min(width - w - 8, x - w / 2));
+  const boxAt = (left, bottom) => ({ left, right: left + w, top: bottom - h, bottom });
+  const fits = b => b.left >= 8 && b.right <= width - 8 && b.top >= 8 && b.bottom <= height - 8 &&
+    (b.bottom <= y - 12 || b.top >= y + 12) && !obstacles.some(o => overlaps(o, b));
+  const above = Math.max(h + 8, y - 18);
+  const below = Math.min(height - 8, y + 26 + h);
+  for (const bottom of [above, below]) {
+    const box = boxAt(preferred, bottom);
+    if (fits(box)) return box;
+  }
+
+  const columns = [preferred], rows = [above, below, y - 12, y + 12 + h];
   for (const o of obstacles) {
-    for (const bottom of [o.top - 6, o.bottom + 6 + h]) {
-      const d = Math.abs(bottom - h / 2 - y);
-      if (d >= best) continue;
-      const box = boxAt(bottom);
-      if (fits(box)) { nearest = box; best = d; }
+    columns.push(o.left - w - 5, o.right + 5);
+    rows.push(o.top - 4, o.bottom + 4 + h);
+  }
+  let nearest = null, best = Infinity;
+  for (const left of columns) {
+    for (const bottom of rows) {
+      const distance = Math.hypot(left + w/2 - x, bottom - h/2 - y);
+      if (distance >= best) continue;
+      const box = boxAt(left, bottom);
+      if (fits(box)) { nearest = box; best = distance; }
     }
   }
   return nearest;

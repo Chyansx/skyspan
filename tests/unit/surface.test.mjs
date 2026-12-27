@@ -99,6 +99,16 @@ test('测点读数避开上下工具栏，地名不会穿过固定读数', () =>
     const point = {x:box.left+88, y:box.top+14, name:'上海', point:true};
     assert.equal(placeLabels([point],390,844,[...controls,box]).length,0);
   }
+  // 横屏中央读数上方右侧是目标信息，下方左侧是返回按钮，沿一列无法放下。
+  const landscape = [
+    {left:0,right:568,top:0,bottom:48}, {left:55,right:274,top:49,bottom:106},
+    {left:432,right:506,top:52,bottom:112}, {left:57,right:173,top:164,bottom:204},
+    {left:15,right:553,top:215,bottom:320}
+  ];
+  const panel = placeProbe(284,160,307,33,568,320,landscape);
+  assert.ok(panel && panel.left < 284 && panel.right > 284);
+  assert.ok(landscape.every(r => r.bottom <= panel.top || r.top >= panel.bottom ||
+    r.left >= panel.right || r.right <= panel.left));
 });
 
 test('相同地表的整块与分帧高程计算一致，探针读数不叠加绘图起伏', () => {

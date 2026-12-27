@@ -69,10 +69,11 @@ html,body,#app {
   width: 44px; height: 44px; opacity: .38; filter: drop-shadow(0 1px 3px #000);
 }
 .immersive #show-ui:is(:hover,:focus-visible) { opacity: 1 }
+.surface #scale-progress { color: var(--text); text-shadow: 0 1px 3px #000, 0 0 7px #000b }
 #ui-root.surface::before {
   --map-top: calc(var(--header-y) + 84px);
   --map-bottom: calc(var(--bottom) + var(--rail-h) + var(--tools-gap) + 42px);
-  --map-side: linear-gradient(to right, #07111ac7, transparent calc(var(--left) + 152px));
+  --map-side: linear-gradient(to right, #07111ad6, #07111aa8 calc(var(--left) + 60px), transparent calc(var(--left) + 176px));
   background:
     linear-gradient(to bottom, #02060df7, #030810b8 var(--map-top), transparent calc(var(--map-top) + 86px)),
     linear-gradient(to top, #02050bec var(--bottom), #02060bc4 var(--map-bottom), transparent calc(var(--map-bottom) + 70px)),

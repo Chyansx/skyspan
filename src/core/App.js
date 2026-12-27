@@ -16,7 +16,7 @@ import { elevationAt, elevationLabel } from './terrain.js';
 
 import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, overviewLevel, portraitLayout, portraitPose, portraitDiameter } from './viewState.js';
 import { LEVELS, SURFACE_RADIUS, MAX_DISTANCE, ENTER_HEIGHT, EXIT_HEIGHT, ZOOM_MIN, ZOOM_MAX,
-  EARTH_RANGE, fmtDistance, surfaceHeight, surfaceZoom, advanceZoom, viewSpan } from './scale.js';
+  EARTH_RANGE, fmtDistance, fmtCoordinates, surfaceHeight, surfaceZoom, advanceZoom, viewSpan } from './scale.js';
 
 // 影响地球二维贴图内容的地表图层：仅这些图层切换时才需重建球面细节窗口
 const EARTH_LAYER_IDS = new Set(['coast', 'rivers', 'ice', 'roads', 'urban', 'graticule', 'elevation', 'dayNight']);
@@ -74,7 +74,7 @@ export class App {
     this.hoverOnCanvas = false;
     this.panVel = { x: 0, y: 0, t: 0 };
     this.probe = null;        // 近地地表光标探针读数
-    this.probePin = null;     // 单击钉住的地表探针（屏幕坐标）
+    this.probePin = null;     // 单击时固定地理位置，移动镜头后重新投影
     this._pendingCity = null; // 搜索城市/地名：先飞到地球近景再落入目标
     this.reduceMotion = REDUCE_MOTION;
     this._probeTimer = 0;
@@ -148,7 +148,7 @@ export class App {
     this.jd = readTime(params, this.jd);
     this.solar.updatePositions(this.jd);
     this.cancelMotion();
-    this.probePin = null;
+    this.probePin = this.probe = null;
     this.ui.setProbe(null);
     this.earthBlend = this.surfBlend = 0;
     this.blendFlight = false;
@@ -651,11 +651,15 @@ export class App {
     c.trace = null;
   }
 
+  surfaceMetresPerPixel(alt = surfaceHeight(this.surf.zoom)) {
+    return 2 * alt * Math.tan(HALF_FOV) / (innerHeight * Math.cos(this.surf.tilt));
+  }
+
   // 在屏幕中心的地面切平面上换算拖拽量，与相机 heading、tilt 共用东西/南北基向量。
   shiftGround(dx, dy, alt) {
     const c = this.surf;
     const ct = Math.cos(c.tilt);
-    const mpp = 2 * alt * Math.tan(HALF_FOV) / (innerHeight * ct);
+    const mpp = this.surfaceMetresPerPixel(alt);
     const dxm = -dx * mpp, dym = dy * mpp / ct;
     const ca = Math.cos(c.heading), sa = Math.sin(c.heading);
     const metersPerDeg = DEG * (EARTH_R + SHELL);
@@ -1154,10 +1158,10 @@ export class App {
     v.x *= decay; v.y *= decay;
   }
 
-  /** 单击地表：钉住该屏幕位置的探针（再次单击移动，拖拽/滚轮缩放仍可用） */
+  /** 单击地表固定球面交点。再次单击可以重新选点。 */
   pinProbeAt(px, py) {
     if (this.earthBlend < 0.5) return;
-    this.probePin = { x: px, y: py };
+    this.probePin = this.sampleSurface(px, py);
     this.pointerHoverX = px; this.pointerHoverY = py;
     this.hoverOnCanvas = true;
     // 下一帧同时投影读数和地名，轻点时也不必等到空闲刷新间隔结束。
@@ -1165,24 +1169,35 @@ export class App {
     this._nextIdleFrame = 0;
   }
 
-  /** 近地地表光标探针：解析射线-球面求交 -> 精确海拔/经纬度读数（悬停或钉点） */
   updateProbe(dt) {
     this._probeTimer += dt;
-    if (this._probeTimer < 0.066) return;
+    if (!this.probePin && this._probeTimer < 0.066) return;
     this._probeTimer = 0;
-    const clear = () => { if (this.probe) { this.probe = null; this.ui.setProbe(null); } };
-    const surfOk = this.earthBlend > 0.5 && this.surfBlend >= 0.9 && !this.pointer.down;
-    let px = null, py = null;
-    if (surfOk) {
-      if (this.probePin) { px = this.probePin.x; py = this.probePin.y; }
-      else if (this.hoverOnCanvas) { px = this.pointerHoverX; py = this.pointerHoverY; }
-    }
-    if (px == null || px < 0 || px >= innerWidth || py < 0 || py >= innerHeight) {
-      // 横竖屏切换后，旧光标可能已经在视口外，不能再用它向地球发射测量射线。
-      if (px != null) { this.probePin = null; this.hoverOnCanvas = false; }
-      clear();
-      return;
-    }
+    const clear = () => {
+      if (this.probe) { this.probe = null; this.ui.setProbe(null); }
+    };
+    if (!this.earthBlend || this.surfBlend < 0.9 || this.pointer.down) return clear();
+    const pin = this.probePin;
+    let x = this.pointerHoverX, y = this.pointerHoverY;
+    if (pin) {
+      const center = this._probeC.copy(this.solar.bodies.get('earth').root.position).sub(this.solar.sceneShift);
+      const p = this.projectSurface(pin, center, earthQuat(this.jd));
+      if (!p) return clear();
+      x = (1 + p.x) * innerWidth / 2;
+      y = (1 - p.y) * innerHeight / 2;
+    } else if (!this.hoverOnCanvas) return clear();
+    const sample = pin || this.sampleSurface(x, y);
+    if (!sample) return clear();
+    const { lon, lat, elevation, lake, land } = sample;
+    const coords = fmtCoordinates(lon, lat, this.surfaceMetresPerPixel());
+    const text = `${elevationLabel(elevation, lake, land)} · ${coords}`;
+    this.probe = { ...sample, pinned: !!pin };
+    this.ui.setProbe({ text, x, y, pinned: !!pin });
+  }
+
+  // 对同一地表球壳求交。首次点击后沿用这一位置，缩放时不会重新测到别处。
+  sampleSurface(px, py) {
+    if (!this.solar.sceneShift || px < 0 || px >= innerWidth || py < 0 || py >= innerHeight) return null;
     const cam = this.solar.camera;
     const dir = this._probeDir.set(
       (px / innerWidth) * 2 - 1,
@@ -1190,29 +1205,29 @@ export class App {
       0.5
     ).unproject(cam).sub(cam.position).normalize();
     // 相机在相机相对渲染坐标系的原点；地心 = 地球世界坐标 - 场景平移量
-    const shift = this.solar.sceneShift;
-    const earthW = this.solar.getWorldPosition('earth', this._tmpPos);
-    const c = this._probeC.copy(earthW);
-    if (shift) c.sub(shift);
-    const R = EARTH_R + SHELL;
+    const c = this._probeC.copy(this.solar.bodies.get('earth').root.position).sub(this.solar.sceneShift);
+    const R = SURFACE_RADIUS;
     // 射线 origin=0：|t·dir - c|² = R²
     const b = -dir.dot(c);
     const cc = c.lengthSq() - R * R;
     const disc = b * b - cc;
-    if (disc <= 0) { clear(); return; }
+    if (disc <= 0) return null;
     const t = -b - Math.sqrt(disc);
-    if (t <= 0) { clear(); return; }
+    if (t <= 0) return null;
     const hit = this._probeHit.copy(dir).multiplyScalar(t).sub(c).normalize();
     // 世界方向 -> 地球固连（逆地球定向：IAU 2006/2000B + 恒星时）-> 地理经纬度
     hit.applyQuaternion(earthQuatInv(this.jd));
     const lat = Math.asin(Math.max(-1, Math.min(1, hit.y))) / DEG;
-    const lon = Math.atan2(-hit.z, hit.x) / DEG;
-    const info = elevationAt(lon, lat);
-    const lonN = ((lon + 540) % 360) - 180;
-    const text = `${elevationLabel(info.elevation, info.lake, info.land)} · ${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lonN).toFixed(2)}°${lonN >= 0 ? 'E' : 'W'}`;
-    const pinned = !!this.probePin;
-    this.probe = { lon: lonN, lat, ...info, pinned };
-    this.ui.setProbe({ text, x: px, y: py, pinned });
+    const lon = wrapLongitude(Math.atan2(-hit.z, hit.x) / DEG);
+    return { lon, lat, ...elevationAt(lon, lat) };
+  }
+
+  // 地名与固定测点共用同一可见性规则，剔除球背和视口之外的点。
+  projectSurface(point, center, q) {
+    const p = dirEarth(point.lon, point.lat, this._lv).applyQuaternion(q);
+    if (p.dot(center) > -SURFACE_RADIUS) return null;
+    p.multiplyScalar(SURFACE_RADIUS).add(center).project(this.solar.camera);
+    return Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && Math.abs(p.z) <= 1 ? p : null;
   }
 
   /** 轨道相机位姿（结果写入 _p1/_d1/_u1/_n1/_f1，不直接应用） */
@@ -1386,8 +1401,7 @@ export class App {
     let geo = '', solar = '';
     if (surface) {
       const c = this.surf;
-      const alt = surfaceHeight(c.zoom);
-      const mpp = 2 * alt * Math.tan(HALF_FOV) / (innerHeight * Math.cos(c.tilt));
+      const mpp = this.surfaceMetresPerPixel();
       this.ui.setMapScale(mpp, c.heading);
       const lonNorm = wrapLongitude(c.lon);
       const mppTxt = mpp >= 1000 ? `${(mpp / 1000).toFixed(mpp >= 10000 ? 0 : 1)} km/px`
@@ -1405,7 +1419,7 @@ export class App {
           solar = `视太阳时 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ☀ ${(sunAlt * 180 / Math.PI).toFixed(0)}°`;
         }
       }
-      geo = `${Math.abs(c.lat).toFixed(2)}°${c.lat >= 0 ? 'N' : 'S'} ${Math.abs(lonNorm).toFixed(2)}°${lonNorm >= 0 ? 'E' : 'W'} · ${mppTxt}`;
+      geo = `${fmtCoordinates(lonNorm, c.lat, mpp)} · ${mppTxt}`;
     }
 
     const body = BODY_BY_ID[this.focusId];
@@ -1448,16 +1462,13 @@ export class App {
     const { camera, sceneShift } = this.solar;
     const center = this._ltmp.copy(this.solar.bodies.get('earth').root.position).sub(sceneShift);
     const q = earthQuat(this.jd);
-    const R = EARTH_R + SHELL;
     const items = [];
     for (const group of [CITIES, FEATURE_LABELS]) {
       const city = group === CITIES;
       if (city ? !cities : !places) continue;
       for (const point of group) {
-        const p = dirEarth(point.lon, point.lat, this._lv).applyQuaternion(q);
-        if (p.dot(center) > -R) continue;
-        p.multiplyScalar(R).add(center).project(camera);
-        if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1) continue;
+        const p = this.projectSurface(point, center, q);
+        if (!p) continue;
         const x = (1 + p.x) * innerWidth / 2;
         const y = (1 - p.y) * innerHeight / 2;
         items.push({

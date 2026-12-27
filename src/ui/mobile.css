@@ -184,6 +184,8 @@
   #speed-select { width: 73px; padding-left: 4px }
   #overview,#all-bodies { width: 40px }
   #h-geo-cell #map-scale { width: 65px }
+  #surface-probe { font-size: 11px; gap: 6px; padding-inline: 8px }
+  #h-loc { letter-spacing: -.025em }
   #map-controls button { min-width: 31px; gap: 3px }
   .surface #overview,.surface #all-bodies { width: 36px }
   .destinations .destination { padding: 6px 3px; gap: 6px }
