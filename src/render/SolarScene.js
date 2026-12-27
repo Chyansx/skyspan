@@ -26,6 +26,15 @@ import { EARTH_FRAG, CLOUD_FRAG, ATMOSPHERE_FRAG } from '../shaders/earth.glsl.j
 
 const UP = new THREE.Vector3(0, 1, 0);
 
+// 星空与远景光点的裁剪坐标可达 10^15 米。部分软件光栅器在插值 UV 时
+// 会丢失 1/w 的精度，露出三角形边界。先按米保存对数深度，再把齐次
+// 坐标的四个分量统一换算成 AU，不改变屏幕位置、透视关系和遮挡。
+function projectSkyInAU(shader) {
+  const depth = '#include <logdepthbuf_vertex>';
+  shader.vertexShader = shader.vertexShader.replace(depth,
+    `${depth}\n gl_Position /= ${AU.toFixed(1)};`);
+}
+
 function typeOf(body) {
   if (body.type === 'comet') return 8;
   if (['europa','enceladus','ganymede','dione','miranda','ariel','triton','titania'].includes(body.id)) return 9;
@@ -207,6 +216,7 @@ export class SolarScene {
         map: galaxy, side: THREE.BackSide, depthTest: false, depthWrite: false
       })
     );
+    dust.material.onBeforeCompile = projectSkyInAU;
     dust.renderOrder = -11;
     dust.quaternion.setFromUnitVectors(UP, new THREE.Vector3(gp.x, gp.y, gp.z));
     this.stars.add(dust);
@@ -287,6 +297,7 @@ export class SolarScene {
           transparent: true, opacity: 0.5, depthWrite: false,
           blending: THREE.AdditiveBlending
         });
+        sm.onBeforeCompile = projectSkyInAU;
         const glow = new THREE.Sprite(sm);
         glow.scale.setScalar(body.radius * 6.2);
         glow.renderOrder = 2;
