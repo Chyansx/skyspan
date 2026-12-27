@@ -3,6 +3,7 @@
 // 保证两路输出逐像素一致。
 import { getLandPolygons, getIcePolygons, getLakePolygons } from '../data/coastlines.js';
 import { elevationColorLUT, realElevation, landElevation, oceanDepth, landFineDetail, seafloorDetail } from '../core/terrain.js';
+import { ELEV_DEG } from '../data/elevation.js';
 import { rasterTypes } from './raster.js';
 
 export const PATCH_MAX_PX = 1800000;
@@ -10,7 +11,7 @@ export const PATCH_MAX_PX = 1800000;
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 /** 建立补丁计算任务：扫描线矢量掩膜（快）+ 像素缓冲 */
-export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q }) {
+export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q, ice = true }) {
   const t0 = nowMs();
   const budget = PATCH_MAX_PX * (q < 0.99 ? 0.35 : 1);
   const scale = Math.min(1.05, Math.sqrt(budget / Math.max(1, w * h)));
@@ -25,7 +26,7 @@ export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q }) {
   const ay = -k, by = (h / 2 + lat * s) * scale;
   rasterTypes(types, pw, ph, getLandPolygons(), ax, bx, ay, by, 1, 360 * k);
   rasterTypes(types, pw, ph, getLakePolygons(), ax, bx, ay, by, 2, 360 * k);
-  rasterTypes(types, pw, ph, getIcePolygons(), ax, bx, ay, by, (p) => (p.shelf ? 4 : 3), 360 * k);
+  if (ice) rasterTypes(types, pw, ph, getIcePolygons(), ax, bx, ay, by, (p) => (p.shelf ? 4 : 3), 360 * k);
 
   const hs = new Float32Array(pw * ph);
   return {
@@ -48,6 +49,7 @@ export function stepPatchJob(j, budgetMs = 7) {
   // ---- 阶段 0：逐像素真实高程采样（双三次格网 + 细节噪声，按类型分支） ----
   if (j.phase === 0) {
     const cellDeg = 1 / (s * scale);
+    const coarse = j.q < 0.99 || cellDeg >= ELEV_DEG;
     while (j.row < ph) {
       const y = j.row;
       const lat = camLat - ((y + 0.5) / scale - screenH / 2) / s;
@@ -58,8 +60,8 @@ export function stepPatchJob(j, budgetMs = 7) {
         const lonRaw = camLon + ((x + 0.5) / scale - screenW / 2) / s;
         const lon = ((lonRaw + 540) % 360) - 180;
         const tp = types[base + x];
-        if (j.q < 0.99) {
-          // 预览也做双三次插值，否则双线性格网在山体阴影中会形成方格。
+        if (coarse) {
+          // 预览和格网尺度的远景只做双三次插值，避免在山体阴影中出现方格。
           const h = realElevation(lon, laOk);
           hs[base+x] = tp === 2 || tp === 4 ? 0 : tp === 0 ? Math.min(0,h) : Math.max(0,h);
         } else if (tp === 2 || tp === 4) {

@@ -289,43 +289,6 @@ export function oceanDepth(lon, lat) {
   return Math.min(0, base + detail);
 }
 
-/** 2 倍频程归一化值噪声（世界缓存图等粗分辨率采样用，均值 0.5、范围 [0,1]） */
-function fbmFast(x, y) {
-  const n0 = valueNoise(x, y), n1 = valueNoise(x * 2.07 + 11.3, y * 2.07 + 5.7);
-  return (n0 + 0.5 * n1) / 1.5;
-}
-
-/**
- * 世界缓存图专用快速高程采样（米，带符号）：双线性真实格网 + 2 倍频程细节。
- * 世界图 20 km/px 量级，双三次与更高倍频程在此尺度不可分辨；热路径逐像素调用，需尽量少运算。
- * type: 0 海洋 / 1 陆地 / 2 湖泊 / 3 冰川冰盖 / 4 浮冰架
- */
-export function elevationWorldFast(lon, lat, type) {
-  if (type === 2 || type === 4) return 0;
-  const g = grid();
-  let fx = (lon - ELEV_LON0) / ELEV_DEG;
-  let fy = (lat - ELEV_LAT0) / ELEV_DEG;
-  if (fx < 0) fx = 0; else if (fx > ELEV_W - 1.0001) fx = ELEV_W - 1.0001;
-  if (fy < 0) fy = 0; else if (fy > ELEV_H - 1.0001) fy = ELEV_H - 1.0001;
-  const x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0;
-  const i = y0 * ELEV_W + x0;
-  const r0 = g[i] + (g[i + 1] - g[i]) * tx;
-  const r1 = g[i + ELEV_W] + (g[i + ELEV_W + 1] - g[i + ELEV_W]) * tx;
-  const b = r0 + (r1 - r0) * ty;
-  if (type === 0) {
-    const h = b + (fbmFast(lon * 0.9 + 31, lat * 0.9 + 57) - 0.5) * 100;
-    return h < 0 ? h : 0;
-  }
-  let h;
-  if (b <= 0) {
-    h = b + fbmFast(lon * 0.8 + 7, lat * 0.8 + 13) * 36;
-  } else {
-    const detail = (fbmFast(lon * 1.6 + 7, lat * 1.6 + 13) - 0.5) * (50 + 170 * Math.min(1, b / 3000));
-    h = b + detail * (type === 3 ? 0.3 : 1);
-  }
-  return h > 0 ? h : 0;
-}
-
 /**
  * 高倍视图细部地形（按当前米/像素合成，仅用于地表视图补丁）：
  * 山地叠加脊状分形（山脊/沟谷），平原叠加弱颗粒，海洋叠加深海丘陵纹理。

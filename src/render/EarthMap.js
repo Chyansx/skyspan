@@ -1,14 +1,12 @@
 // 地球近地纹理：按球面窗口合成高程、矢量地物、晨昏线与城市照明。
 // 数据：Natural Earth 1:10m 陆地/湖泊/河流/冰川/建成区/公路 + 0.1° 全球高程/水深格网（Mapzen/AWS Terrain Tiles 重采样，真实数据内嵌）
-// 等距圆柱投影（Equirectangular）；海拔世界图/视图补丁、晨昏线为缓存图层。
-// 多边形掩膜用扫描线光栅化（raster.js），避免 Canvas2D 大面积 evenodd 填充在软件光栅化下的秒级开销。
+// 等距圆柱投影。高程窗口未到达时复用轨道上的地球纹理，晨昏线按时刻缓存。
 import { getLandPolygons, getLakePolygons, getRivers, decodeNightCities, getIcePolygons, getUrbanPolygons, getRoads } from '../data/coastlines.js';
 
 import { createPatchWorker } from '../core/workers.js';
-import { elevGrid, elevationColorLUT, elevationWorldFast } from '../core/terrain.js';
+import { elevGrid } from '../core/terrain.js';
 import { mulberry32, subsolarPoint } from '../core/astro.js';
 import { ephemeris, helioPositionOf } from '../core/ephemeris.js';
-import { rasterTypes } from './raster.js';
 import { createPatchJob, stepPatchJob } from './patchCore.js';
 
 /** 多边形包围盒（按对象缓存，避免每帧重复扫描顶点） */
@@ -23,13 +21,13 @@ function polyBBox(poly) {
   }
   return (poly._bb = [mnLon, mxLon, mnLat, mxLat]);
 }
-const WORLD_W = 2048, WORLD_H = 1024;   // 世界缓存图层分辨率
 const DN_W = 1024, DN_H = 512;          // 晨昏线缓存分辨率（0.35°/px，暮光过渡更平滑）
-const ELEV_VIEW_ZOOM = 4.2;    // 缩放超过此值时改用「视图自适应」高程渲染（避免放大世界缓存造成模糊）
+const COAST_DETAIL_ZOOM = 4.2;          // 近景的海岸线与湖岸线使用更细的描边
 const nowMsLocal = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 export class EarthMap {
-  constructor(canvas, layers) {
+  constructor(canvas, layers, globeMap) {
+    this.globeMap = globeMap;
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.layers = layers;
@@ -39,12 +37,11 @@ export class EarthMap {
     this.w = 300; this.h = 150;
     this._nc = null;                 // decodeNightCities 缓存（避免每次绘制重复解码）
     this._ssJd = NaN; this._ss = null; // 当前帧太阳下点缓存
-    // ---- 高倍高程补丁：异步分帧任务（draft 0.35 档 / full 1 档），主线程每帧 ≤ ~7 ms ----
+    // ---- 当前窗口高程补丁：异步分帧任务（draft 0.35 档 / full 1 档），主线程每帧 ≤ ~7 ms ----
     this.quality = 1;                // 期望档位（EarthDetail 每帧注入：交互 0.35 / 静止 1）
     this._job = null;                // 正在分帧计算的补丁任务
     this._elevPatch = null;          // 当前显示的补丁画布
     this._elevMeta = null;           // { baseKey, q, lon, lat, zoom, scale, pw, ph, ms }
-    this._worldTypes = null;         // 世界栅格类型图缓存（0 海洋 / 1 陆地 / 2 湖泊 / 3 冰川 / 4 浮冰架）
     this._patchAlt = null;           // 备用画布（后台绘制，完成后交换）
     this._patchDirty = false;        // 新补丁完成通知（EarthDetail 合成窗口纹理后清除）
     // 补丁 Worker：可用时整块异步计算（主线程零占用），不可用/失败回退主线程分帧
@@ -98,87 +95,6 @@ export class EarthMap {
       this.w / 2 + dLon * s,
       this.h / 2 - (lat - this.cam.lat) * s
     ];
-  }
-
-  // ---------- 世界空间缓存图层 ----------
-
-  /** 世界栅格类型图（扫描线光栅化，0 海洋 / 1 陆地 / 2 湖泊 / 3 冰川冰盖 / 4 浮冰架） */
-  buildWorldTypes(w = WORLD_W, h = WORLD_H) {
-    if (this._worldTypes && this._worldTypes.w === w && this._worldTypes.h === h) return this._worldTypes.types;
-    const types = new Uint8Array(w * h);
-    const ax = w / 360, bx = w / 2, ay = -h / 180, by = h / 2;
-    rasterTypes(types, w, h, getLandPolygons(), ax, bx, ay, by, 1, w);
-    rasterTypes(types, w, h, getLakePolygons(), ax, bx, ay, by, 2, w);
-    rasterTypes(types, w, h, getIcePolygons(), ax, bx, ay, by, (p) => (p.shelf ? 4 : 3), w);
-    this._worldTypes = { w, h, types };
-    return types;
-  }
-
-  /** 海拔分层设色世界图（一次性生成，真实 0.1° 高程 + 山体阴影；单遍采样、按类型设色） */
-  buildElevationWorld() {
-    if (this._elevWorld) return this._elevWorld;
-    const w = WORLD_W, h = WORLD_H;
-    const types = this.buildWorldTypes(w, h);
-    const world = document.createElement('canvas');
-    world.width = w; world.height = h;
-    const c = world.getContext('2d');
-    const img = c.createImageData(w, h);
-    const d = img.data;
-    const hs = new Float32Array(w * h);   // 带符号高程缓存（陆地/冰 ≥0，海洋 ≤0），兼作山体阴影
-    const lut = elevationColorLUT();
-    const landLut = lut.land, seaLut = lut.sea;
-    // 第一遍：逐像素快速高程采样（双线性 + 2 倍频程细节，与世界图 20 km/px 尺度匹配）
-    for (let y = 0; y < h; y++) {
-      const lat = 90 - (y + 0.5) / h * 180;
-      const row = y * w;
-      for (let x = 0; x < w; x++) {
-        const tp = types[row + x];
-        if (tp === 2 || tp === 4) { hs[row + x] = 0; continue; }
-        const lon = (x + 0.5) / w * 360 - 180;
-        hs[row + x] = elevationWorldFast(lon, lat, tp);
-      }
-    }
-    // 第二遍：设色 + 山体阴影
-    for (let y = 0; y < h; y++) {
-      const row = y * w;
-      const ym = (y > 0 ? y - 1 : 0) * w, yp = (y < h - 1 ? y + 1 : h - 1) * w;
-      for (let x = 0; x < w; x++) {
-        const idx = row + x, i = idx * 4;
-        const tp = types[idx];
-        let cr, cg, cb, shade = 1;
-        if (tp === 2) {
-          cr = 24 + 0.9 * ((seaLut[0] >> 16) & 255);
-          cg = 52 + 0.9 * ((seaLut[0] >> 8) & 255);
-          cb = 76 + 0.9 * (seaLut[0] & 255);
-        } else {
-          const h0 = hs[idx];
-          const xm = x > 0 ? idx - 1 : idx, xp = x < w - 1 ? idx + 1 : idx;
-          if (tp === 3 || tp === 4) {
-            const xl = hs[xm] > 0 ? hs[xm] : 0, xr = hs[xp] > 0 ? hs[xp] : 0;
-            const yu = hs[ym + x] > 0 ? hs[ym + x] : 0, yd = hs[yp + x] > 0 ? hs[yp + x] : 0;
-            cr = 229; cg = 241; cb = 250;
-            if (tp === 4) { cr = 212; cg = 231; cb = 243; }
-            shade = Math.max(0.72, Math.min(1.18, 1 + ((xr - xl) + (yd - yu)) * 0.0009));
-          } else if (tp === 1) {
-            const xl = hs[xm] > 0 ? hs[xm] : 0, xr = hs[xp] > 0 ? hs[xp] : 0;
-            const yu = hs[ym + x] > 0 ? hs[ym + x] : 0, yd = hs[yp + x] > 0 ? hs[yp + x] : 0;
-            const packed = landLut[h0 >= 6400 ? 6400 : (h0 <= 0 ? 0 : h0 | 0)];
-            cr = (packed >> 16) & 255; cg = (packed >> 8) & 255; cb = packed & 255;
-            shade = Math.max(0.58, Math.min(1.28, 1 + ((xr - xl) + (yd - yu)) * 0.0011));
-          } else {
-            const packed = seaLut[h0 <= -12000 ? 12000 : (h0 >= 0 ? 0 : (-h0) | 0)];
-            cr = (packed >> 16) & 255; cg = (packed >> 8) & 255; cb = packed & 255;
-          }
-        }
-        d[i] = Math.min(255, cr * shade);
-        d[i + 1] = Math.min(255, cg * shade);
-        d[i + 2] = Math.min(255, cb * shade);
-        d[i + 3] = 255;
-      }
-    }
-    c.putImageData(img, 0, 0);
-    this._elevWorld = world;
-    return world;
   }
 
   get solarSourceChanged() {
@@ -358,10 +274,7 @@ export class EarthMap {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, this.w, this.h);
 
-    if (this.layer('elevation')) {
-      this.drawWorldLayer(ctx, this.buildElevationWorld(), 1);
-      if (this.patchEnabled) this.drawElevationView(ctx);
-    }
+    if (this.patchEnabled) this.drawElevationView(ctx);
     if (this.layer('graticule')) this.drawGraticule(ctx);
     if (this.layer('coast')) this.drawLand(ctx);
     // 河流与冰面绘制在陆地填色之后，否则关闭海拔图层时会被不透明陆地色覆盖
@@ -380,18 +293,18 @@ export class EarthMap {
     ctx.globalAlpha = 1;
   }
 
-  // ---------- 视图自适应高程渲染（高倍缩放，异步分帧） ----------
+  // ---------- 视图自适应高程渲染（异步分帧） ----------
   /** 当前补丁对应的相机/窗口键（固定窗口中心，因此平移不会触发重建） */
   patchBaseKey() {
-    return `${this.cam.lon.toFixed(5)}|${this.cam.lat.toFixed(5)}|${this.cam.zoom.toFixed(5)}|${this.w}x${this.h}`;
+    return `${this.cam.lon.toFixed(5)}|${this.cam.lat.toFixed(5)}|${this.cam.zoom.toFixed(5)}|${this.w}x${this.h}|${+this.layer('ice')}`;
   }
 
   get patchEnabled() {
-    return this.layer('elevation') && this.cam.zoom >= ELEV_VIEW_ZOOM;
+    return this.layer('elevation');
   }
 
   // 一次只计算一个窗口。平移过程中不向 Worker 堆积过期任务；
-  // 上一块结束后直接取最新位置，关闭高程或回到远景时不再申请补丁。
+  // 上一块结束后直接取最新位置，关闭高程后不再申请补丁。
   patchNeedsUpgrade() {
     if (!this.patchEnabled || this._job || this._wjob) return false;
     const meta = this._elevMeta;
@@ -411,7 +324,7 @@ export class EarthMap {
     const q = this._elevMeta?.baseKey === baseKey ? this.quality : 0.35;
     const job = {
       baseKey, q, lon: this.cam.lon, lat: this.cam.lat, zoom: this.cam.zoom,
-      pxPerRad: this.pxPerRad, w: this.w, h: this.h
+      pxPerRad: this.pxPerRad, w: this.w, h: this.h, ice: this.layer('ice')
     };
     if (!this._workerBroken && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof ImageBitmap !== 'undefined') {
       try {
@@ -463,6 +376,8 @@ export class EarthMap {
   drawElevationView(ctx) {
     if (this.patchNeedsUpgrade()) this.startJob();
     const m = this._elevMeta;
+    // 窗口变化时先填好新露出的边缘。完整高程到达后无需再上传整张轨道底图。
+    if (!m || m.baseKey !== this.patchBaseKey()) this.drawWorldLayer(ctx, this.globeMap, 1);
     if (!m || !this._elevPatch) return;
     // 跨窗口重用上一个补丁时，同时变换中心、比例和跨日界线的经度差。
     const ratio = this.pxPerRad / m.pxPerRad;
@@ -528,7 +443,7 @@ export class EarthMap {
     ctx.restore();
   }
 
-  /** 冰川 / 冰盖 / 冰架矢量覆盖（关闭海拔图层时使用；开启时由高程世界图与高倍补丁内置冰面设色） */
+  /** 冰川 / 冰盖 / 冰架矢量覆盖（关闭海拔图层时使用；开启时由高程补丁按坡度绘制冰面） */
   drawIce(ctx) {
     if (this.layer('elevation')) return;
     const z = this.cam.zoom;
@@ -771,7 +686,7 @@ export class EarthMap {
     }
     // 内陆湖泊：轮廓高亮 + 水面覆盖，避免被陆地填色淹没
     const elevOn = this.layer('elevation');
-    const hiDetail = elevOn && z >= ELEV_VIEW_ZOOM;
+    const hiDetail = elevOn && z >= COAST_DETAIL_ZOOM;
     for (const lake of getLakePolygons()) {
       const lbb = polyBBox(lake);
       if (lbb[3] < latBot || lbb[2] > latTop) continue;
@@ -820,7 +735,7 @@ export class EarthMap {
       ctx.closePath();
     }
     const elevOn = this.layer('elevation');
-    const hiDetail = elevOn && z >= ELEV_VIEW_ZOOM;
+    const hiDetail = elevOn && z >= COAST_DETAIL_ZOOM;
     ctx.fillStyle = hiDetail ? 'rgba(40,78,62,0)' : (elevOn ? 'rgba(40,78,62,0.10)' : (z < 3 ? 'rgba(38,74,62,0.88)' : 'rgba(32,64,54,0.92)'));
     ctx.fill('evenodd');
     ctx.lineJoin = 'round';

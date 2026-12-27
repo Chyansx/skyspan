@@ -72,12 +72,12 @@ export function windowCovers(current, next, moving) {
 }
 
 export class EarthDetail {
-  constructor(layers, { uSunDir, uDayNight }) {
+  constructor(layers, { uSunDir, uDayNight, uMap }) {
     this.layers = layers;
     // 固定画布尺寸（窗口绘制在左上子矩形），保证 WebGL 纹理尺寸恒定、内容可逐帧上传
     this.canvas = document.createElement('canvas');
     this.canvas.width = MAX_TEX; this.canvas.height = MAX_TEX;
-    this.earth = new EarthMap(this.canvas, layers);
+    this.earth = new EarthMap(this.canvas, layers, uMap.value.image);
 
     this.texture = new THREE.CanvasTexture(this.canvas);
     // 与轨道地球一样，着色器直接使用画布的显示色值。

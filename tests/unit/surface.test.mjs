@@ -114,3 +114,16 @@ test('相同地表的整块与分帧高程计算一致，探针读数不叠加�
   const height = elevationAt(point.lon, point.lat).elevation;
   assert.ok(Math.abs(height - realElevation(point.lon,point.lat)) < 1e-6);
 });
+
+test('格陵兰冰盖图层可独立关闭，关闭后保留地形设色', () => {
+  setElevGrid(decodeElevBytes(readFileSync(new URL('../../public/data/elevation.bin',import.meta.url))));
+  const greenland = { lon: -29, lat: 73, zoom: 12, pxPerRad: 1200, w: 160, h: 90, q: 1 };
+  const ice = createPatchJob(greenland);
+  const bare = createPatchJob({ ...greenland, ice: false });
+  assert.ok(ice.types.includes(3) && bare.types.every(t => t < 3));
+  stepPatchJob(ice, Infinity);
+  stepPatchJob(bare, Infinity);
+  assert.ok(bare.hs.some(h => h > 1500) && bare.hs.some(h => h < -500));
+  assert.ok(ice.types.every((t, i) => t >= 3 || t === bare.types[i]));
+  assert.notDeepEqual(ice.img.data, bare.img.data);
+});
