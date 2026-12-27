@@ -28,6 +28,8 @@
     {"type":"tap","x":117,"y":339},
     {"type":"wait","expr":"!!__solarApp.probe?.pinned"},
     {"type":"check","label":"轻点地形固定高程读数","expr":"!!document.querySelector(\"#surface-probe.pinned\")?.getClientRects().length","expect":true},
+    {"type":"tap","selector":"#surface-probe"},
+    {"type":"check","label":"复制的测点数值与屏幕读数一致","expr":"!!window.__copied && window.__copied===document.querySelector('#surface-probe').textContent","expect":true},
     {"type":"eval","expr":"window.__beforePinch=__solarApp.surf.zoom","print":false},
     {"type":"touch","frames":[[[125,350],[225,350]],[[114,355],[236,355]],[[103,360],[247,360]],[[92,365],[258,365]],[[81,370],[269,370]],[[70,375],[280,375]]]},
     {"type":"settle"},
@@ -42,6 +44,7 @@
     {"type":"settle"},
     {"type":"eval","expr":"window.__wide=__solarApp.cam.distance","print":false},
     {"type":"resize","width":390,"height":844},
-    {"type":"check","label":"土星从横屏回到竖屏后按环外径重新取景","expr":"__solarApp.focusId==='saturn' && __solarApp.cam.distance>window.__wide && __solarApp.fitView==='body' && document.documentElement.scrollWidth===innerWidth","expect":true}
+    {"type":"check","label":"土星从横屏回到竖屏后按环外径重新取景","expr":"__solarApp.focusId==='saturn' && __solarApp.cam.distance>window.__wide && __solarApp.fitView==='body' && document.documentElement.scrollWidth===innerWidth","expect":true},
+    {"type":"check","label":"转回竖屏后选中的土星仍完整可见，手指可以直接点中","expr":"(()=>{const rail=document.querySelector('#rail-scroll').getBoundingClientRect(),b=document.querySelector('#rail-scroll [aria-pressed=true]'),r=b.getBoundingClientRect();return b.dataset.body==='saturn' && r.left>=rail.left-1 && r.right<=rail.right+1 && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()","expect":true}
   ]
 }

@@ -29,6 +29,12 @@
     {"type":"check","label":"暂停并恢复正放","expr":"!__solarApp.playing && !__solarApp.reverse","expect":true},
     {"type":"key","key":"u"},
     {"type":"wait","expr":"window.__copied===location.href"},
-    {"type":"check","label":"分享链接能还原全景、时间和相机参数","expr":"(()=>{const p=new URL(location).searchParams;return p.get('view')==='solar' && p.get('fit')==='1' && p.get('focus')==='sun' && ['t','dist','yaw','pitch'].every(k=>!!p.get(k)) && Number(p.get('dist'))===__solarApp.cam.distance})()","expect":true}
+    {"type":"check","label":"分享链接能还原全景、时间和相机参数","expr":"(()=>{const p=new URL(location).searchParams;return p.get('view')==='solar' && p.get('fit')==='1' && p.get('focus')==='sun' && ['t','dist','yaw','pitch'].every(k=>!!p.get(k)) && Number(p.get('dist'))===__solarApp.cam.distance})()","expect":true},
+    {"type":"click","selector":"#time-range"},
+    {"type":"key","key":"End","code":"End","vk":35},
+    {"type":"wait","expr":"document.querySelector('#tl-date').textContent.startsWith('2100-01-01')"},
+    {"type":"key","key":"ArrowLeft","code":"ArrowLeft","vk":37},
+    {"type":"wait","expr":"document.querySelector('#tl-date').textContent.startsWith('2099-12-31')"},
+    {"type":"check","label":"时间尺到达上界后退一天，显示、朗读值和分享时刻同步","expr":"(()=>{const d=document.querySelector('#tl-date').textContent;return d===document.querySelector('#time-range').getAttribute('aria-valuetext') && new URLSearchParams(__solarApp.stableView()).get('t')==='2099-12-31T00:00:00Z' && !__solarApp.ui.scrubbing})()","expect":true}
   ]
 }
