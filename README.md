@@ -10,12 +10,14 @@ The atlas includes the Sun, eight planets, 23 moons, five dwarf planets, three a
 
 Open 全部 → 选景 for 14 views framed around a feature and the light falling on it. Search also finds `Great Red Spot`, `First quarter` and `Herschel`. A preset pauses the clock at its displayed UTC time. Select 现在 to return to the present.
 
-- **Watch the Moon wax.** Choose 月球 (Moon), open 资料 (Details), and select 跟随地球 (Follow Earth). Set the UTC clock to `2024-04-15 19:13` and play at one day per second. The Moon moves from first quarter toward full. Drag to leave tracking and see the far side.
+- **Watch the Moon wax.** Choose 月球 (Moon), open 天体资料 (Details), and select 跟随地球 (Follow Earth). Set the UTC clock to `2024-04-15 19:13` and play at one day per second. The Moon moves from first quarter toward full. Drag to leave tracking and see the far side.
 - **Look along Saturn’s rings.** Select 土星 (Saturn) and drag vertically. Look for the dark division in the rings and their shadow on the planet. 查看卫星 opens its moons.
 - **Explore the Himalayas.** Search for `Himalayas`. Shift-drag or slide two fingers to tilt the view. Tap to pin an elevation estimate, then tap the reading to copy it.
 - **Find Beijing at night.** Search for `Beijing`, jump to `2026-12-24 16:00` UTC, and toggle 昼夜 (Day and night) to compare the relief and the simulated lights.
 
-Swipe the bottom strip on a phone. Tap the body name to reveal its details. On a large screen the small orbit diagram opens the corresponding region of the solar system.
+On a desktop, select a body on the right or click the orbit diagram on the left to see the nearby orbits. On a phone, swipe the strip at the bottom and tap the body name at the top for details.
+
+Hover over the timeline to preview a date. Drag to change the date or select the displayed time to set the hour and minute in UTC.
 
 | Action | Shortcut |
 | --- | --- |
