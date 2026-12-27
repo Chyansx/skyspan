@@ -1,7 +1,7 @@
 {
-  "name": "SkySpan · 太阳系探索",
+  "name": "SkySpan · 跨尺度太阳系可视化",
   "short_name": "SkySpan",
-  "description": "从地球近景出发，探索太阳系的天体、轨道和地球地表。",
+  "description": "以真实天体和地理数据检验 AI 编码能力。从约 130 AU 的太阳系全景连续缩放到地球球面地表。全代码绘制，无外部视觉素材，支持离线运行。",
   "lang": "zh-CN",
   "id": "./",
   "start_url": "./",

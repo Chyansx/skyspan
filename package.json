@@ -1,7 +1,7 @@
 {
   "name": "skyspan",
   "version": "1.0.0",
-  "description": "交互式三维太阳系与地球地表探索工具，支持时间推演、视角收藏和离线使用。",
+  "description": "SkySpan：以真实天体数据检验 AI 代码能力的太阳系可视化工程——零外部素材、全代码绘制，从 130 AU 全景连续缩放到地球球面地表，可离线运行。非天文查阅工具。| SkySpan: a solar-system visualization built to test AI coding capability — zero-asset, code-only, zooming from a 130 AU overview to a spherical Earth surface, offline-ready. Not an astronomy lookup tool.",
   "homepage": "https://ntars.github.io/skyspan/",
   "type": "module",
   "license": "MIT",
@@ -20,7 +20,8 @@
     "preview": "vite preview --host 0.0.0.0",
     "test": "node --test tests/unit/*.test.mjs",
     "test:e2e": "node tests/e2e/run.mjs",
-    "verify:orbits": "node scripts/verify-ephemeris.mjs"
+    "verify:orbits": "node scripts/verify-ephemeris.mjs",
+    "verify:build": "node scripts/verify-build.mjs"
   },
   "dependencies": {
     "astronomy-engine": "^2.1.19",
@@ -48,6 +49,7 @@
     "es-modules",
     "mit-license",
     "open-source",
-    "code-generated"
+    "code-generated",
+    "ai-code-evaluation"
   ]
 }

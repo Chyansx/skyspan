@@ -39,7 +39,7 @@ function info() {
     <button class="hud-cell" id="details-btn" type="button" aria-expanded="false" aria-controls="detail-panel">
       <span>目标</span><b id="h-target"></b>${ICONS.info}
     </button>
-    <div class="hud-cell h-fov" title="画面短边在目标处的宽度"><span>视场</span><b id="h-fov"></b></div>
+    <div class="hud-cell h-fov" title="按画面短边计算。地球取中心地表的切平面，其他天体取过球心的平面。"><span>视场</span><b id="h-fov"></b></div>
   </div>
   <button type="button" id="primary-action"></button>
   <section class="panel glass" id="detail-panel" role="dialog" aria-label="天体资料" aria-hidden="true">
@@ -178,7 +178,8 @@ export function shell(helpRows) {
         <h3 class="section-title">操作与快捷键</h3>
         <div class="hp-grid">${helpRows.map(([k,d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('')}</div>
         <h3 class="section-title">关于 SkySpan</h3>
-        <p class="hint">行星位置和地球昼夜按所选时间计算。云层、灯光和行星表面是模拟画面。地球高程网格间距在赤道附近约为 11 公里，放大后的细节仅供观察。</p>
+        <p class="hint">SkySpan 用真实星历和地理数据检验 AI 编码能力。点「全景」再持续放大，可从约 130 AU 一直靠近地球表面。星空、天体和地图都由代码绘制。</p>
+        <p class="hint">高程格网南北间隔约 11 公里。更细的起伏、云层和灯光由程序模拟。请勿用于观测规划、科研或测绘。</p>
       </div>
     </section>
 
