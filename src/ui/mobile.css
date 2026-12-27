@@ -313,6 +313,15 @@
   #orbit-map canvas { max-width: clamp(94px,100vh - 226px,160px) }
   #primary-action,#details-btn { min-height: 35px }
 }
+/* 浏览器只缩小可见视口时，搜索和输入面板仍须可以触达。 */
+.short-viewport #topbar:focus-within { top: calc(var(--view-offset) + var(--header-y)) }
+.short-viewport #suggest { max-height: min(510px,var(--visible-height) - var(--header-y) - 60px) }
+.short-viewport :is(#library,#tl-pop) {
+  top: auto; bottom: calc(100% - var(--visible-height) - var(--view-offset));
+  max-height: calc(var(--visible-height) - 12px);
+  padding-block: 12px; overflow-y: auto; overscroll-behavior: contain;
+}
+.short-viewport #library .panel-body { min-height: 72px }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important }
 }

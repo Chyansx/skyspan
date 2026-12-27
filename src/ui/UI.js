@@ -149,6 +149,20 @@ export class UI {
     this.library = new ViewLibrary(this.h, msg => this.toast(msg), () => this.closeTopPanel());
     this.bindPanels(root);
     this.bindNavigation(root);
+    // 软键盘通常只缩小可见视口。把可输入的浮层移到键盘上方，保持相机和天体栏不动。
+    const viewport = window.visualViewport;
+    if (viewport) {
+      const fitInputs = () => {
+        const clipped = viewport.scale === 1 && viewport.height < innerHeight - 1;
+        root.classList.toggle('short-viewport', clipped);
+        if (!clipped) return;
+        root.style.setProperty('--visible-height', viewport.height + 'px');
+        root.style.setProperty('--view-offset', viewport.offsetTop + 'px');
+      };
+      viewport.addEventListener('resize', fitInputs);
+      viewport.addEventListener('scroll', fitInputs);
+      fitInputs();
+    }
     // 只有控件尺寸、显隐或窗口改变时才读取布局。天体与地名共用同一组避让区。
     const obstacles = ['topbar', 'zoom-tools', 'view-tools', 'timeline', 'body-rail', 'hud',
       'info-card', 'compact-info', 'surface-tools', 'map-scale'].map(el);
