@@ -21,6 +21,14 @@
     {"type":"click","selector":"#share-btn"},
     {"type":"wait","expr":"window.__copied===location.href"},
     {"type":"check","label":"分享保留当前位置、朝向、缩放和时间","expr":"(()=>{const p=new URL(__copied).searchParams;return p.get('view')==='surface' && p.get('t').startsWith('2026-12-24T04:00:00') && ['lon','lat','zoom','heading','tilt'].every(k=>p.has(k)&&Math.abs(+p.get(k)-__solarApp.surf[k])<1e-6)})()","expect":true},
-    {"type":"shot","path":"surface-1440-tilted.png"}
+    {"type":"shot","path":"surface-1440-tilted.png"},
+    {"type":"eval","expr":"(()=>{const a=__solarApp,c=document.createElement('canvas');c.width=360;c.height=225;const ctx=c.getContext('2d',{willReadFrequently:true});window.__nightPixels=()=>{a.solar.render();ctx.drawImage(a.sceneCanvas,0,0,c.width,c.height);const d=ctx.getImageData(0,0,c.width,c.height).data;let n=0;for(let i=0;i<d.length;i+=4)if(d[i]>70&&d[i]>1.25*d[i+2])n++;return n};window.__lost=false;a.sceneCanvas.addEventListener('webglcontextlost',()=>{window.__lost=true});a.applyDeepLink(new URLSearchParams('view=surface&lon=115&lat=34&zoom=3.7&t=2026-12-24T15:00Z&on=elevation&off=clouds,graticule'))})()","print":false},
+    {"type":"settle"},
+    {"type":"eval","expr":"window.__lamps=__nightPixels();__solarApp.layers.set('urban',false)","print":false},
+    {"type":"settle"},
+    {"type":"check","label":"大范围城市灯光随图层关闭，夜面没有残留亮斑","expr":"__lamps>100&&__nightPixels()<0.1*__lamps","expect":true},
+    {"type":"eval","expr":"__solarApp.layers.set('urban',true);__solarApp.zoomTo(1159980)","print":false},
+    {"type":"settle"},
+    {"type":"check","label":"靠近后能见到局部聚居区灯光，绘制过程中图形连接稳定","expr":"!__lost&&__nightPixels()>100&&__solarApp.earth._elevMeta?.q===1","expect":true}
   ]
 }

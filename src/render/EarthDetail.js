@@ -3,7 +3,7 @@
 // 再用精确球面网格（顶点由经纬度在三维球面上生成）贴回地球球面，配合相机相对渲染保证近地精度。
 // 坐标：地固系（ECEF，Three Y-up）经 Earth 定向四元数（IAU 2006/2000B 岁差章动 + GAST + UT1）进入世界系。
 // 窗口策略：纹理窗口持久化（按视口足迹 ×1.35 余量），平移时不再重绘；只有足迹越出窗口/缩放比失配/
-// 图层或时刻变化时才重建；高程补丁在 EarthMap 中分帧渐进计算，主线程不阻塞。
+// 图层或时刻变化时才重建；大块高程补丁优先交给 Worker 计算，主线程只生成首次预览。
 import * as THREE from 'three';
 import { EarthMap } from './EarthMap.js';
 import { DETAIL_VERT, DETAIL_FRAG } from '../shaders/earth.glsl.js';
@@ -74,12 +74,12 @@ function enoughResolution(current, next, moving) {
 }
 
 export class EarthDetail {
-  constructor(layers, { uSunDir, uDayNight, uMap }) {
+  constructor(layers, { uSunDir, uDayNight, uLights }) {
     this.layers = layers;
     // 固定画布尺寸（窗口绘制在左上子矩形），保证 WebGL 纹理尺寸恒定、内容可逐帧上传
     this.canvas = document.createElement('canvas');
     this.canvas.width = MAX_TEX; this.canvas.height = MAX_TEX;
-    this.earth = new EarthMap(this.canvas, layers, uMap.value.image);
+    this.earth = new EarthMap(this.canvas, layers);
 
     this.texture = new THREE.CanvasTexture(this.canvas);
     // 与轨道地球一样，着色器直接使用画布的显示色值。
@@ -95,7 +95,8 @@ export class EarthDetail {
       new THREE.ShaderMaterial({
         name: 'EarthDetail', vertexShader: DETAIL_VERT, fragmentShader: DETAIL_FRAG,
         uniforms: {
-          uSunDir, uDayNight, uFade: { value: 1 },
+          uSunDir, uDayNight, uLights, uFade: { value: 1 },
+          uLightUV: { value: new THREE.Vector4() }, uLightWeight: { value: 0 },
           uMap: { value: this.texture }, uRadius: { value: EARTH_R + SHELL }
         },
         depthTest: true, depthWrite: true,
@@ -239,6 +240,7 @@ export class EarthDetail {
       this._lastDyn = now;
       this._jdb = jdb;
       em.render();
+      this.mesh.material.uniforms.uLightWeight.value = em.orbitalLights;
       this.texture.needsUpdate = true;
     }
     this.busyState = waiting || em.patchBusy;
@@ -248,6 +250,11 @@ export class EarthDetail {
   /** 生成球面网格：顶点由经纬度在半径 R+SHELL 的球面上精确计算（相对窗口中心锚点的局部 ENU 坐标） */
   buildGeometry() {
     const w = this.win;
+    // 子窗口 UV 内缩了半个像素。逆变换到全球经纬度纹理，跨日界线由 RepeatWrapping 处理。
+    const u = w.degLon / (360 * (w.tw - 1)), v = w.degLat / (180 * (w.th - 1));
+    this.mesh.material.uniforms.uLightUV.value.set(
+      MAX_TEX * u, MAX_TEX * v, 0.5 + w.lonMin / 360 - 0.5*u, 0.5 + w.latMax / 180 - (MAX_TEX - 0.5)*v
+    );
     this.buildBasis();
     const n0 = this._basis.n0;
     const east = this._basis.east, north = this._basis.north;

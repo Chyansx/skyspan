@@ -32,12 +32,23 @@ vec3 limbLight(float mu, float d, float day) {
 }
 `;
 
+// 整球和大范围地表共用启动时绘制的聚居地灯光，随同一条晨昏线淡入。
+const CITY_LIGHTS = /* glsl */`
+uniform sampler2D uLights;
+vec3 nightLights(vec2 uv, float d) {
+  float lamp = texture2D(uLights, uv).r;
+  float night = 1. - smoothstep(-0.24,0.03,d);
+  return mix(vec3(1.,0.45,0.14), vec3(1.,0.83,0.50), lamp)
+       * (1. - exp(-lamp * 2.4)) * night;
+}
+`;
+
 export const EARTH_FRAG = /* glsl */`
 ${LIMB}
 ${SURFACE}
 ${WEATHER}
+${CITY_LIGHTS}
 uniform sampler2D uMap;
-uniform sampler2D uLights;
 uniform bool uClouds;
 uniform bool uDayNight;
 void main() {
@@ -59,10 +70,7 @@ void main() {
   ground += vec3(0.88,0.93,1.) * sea * (1. - shadow) * smoothstep(0.,0.21,d)
           * (0.22*pow(glint, 250.) + 0.14*pow(glint, 42.));
   // 薄暮及夜间城市，光斑随太阳落下逐渐显现。
-  float sunSet = 1. - smoothstep(-0.24,0.03,d);
-  float lamp = texture2D(uLights, vUv).r;
-  vec3 cities = mix(vec3(1.,0.45,0.14), vec3(1.,0.83,0.50), lamp)
-              * (1. - exp(-lamp * 2.4)) * sunSet;
+  vec3 cities = nightLights(vUv, d);
   float dusk = exp(-pow(abs(d + 0.01) * 8., 2.));
   vec3 atmo = vec3(0.011,0.026,0.066) * (1. - day)
             + vec3(0.038,0.081,0.147) * day
@@ -95,7 +103,10 @@ void main() {
 export const DETAIL_FRAG = /* glsl */`
 ${SURFACE}
 ${LIMB}
+${CITY_LIGHTS}
 uniform sampler2D uMap;
+uniform vec4 uLightUV;
+uniform float uLightWeight;
 uniform bool uDayNight;
 void main() {
   #include <logdepthbuf_fragment>
@@ -103,9 +114,14 @@ void main() {
   float mu = clamp(dot(n,normalize(vToEye)),0.,1.);
   float d = uDayNight ? dot(n,uSunDir) : 0.85;
   float day = smoothstep(-0.13,0.25,d);
-  // 地图已经包含日夜设色和自发光，俯视保持原色，掠射时透过更厚的空气。
+  // 大范围灯光过渡到窗口内单独绘制的街区。俯视保持原色，掠射时透过更厚的空气。
   float mist = smoothstep(0.15,1.,1. - mu);
-  vec3 color = texture2D(uMap,vUv).rgb * (1. - mist * 0.48);
+  vec3 color = texture2D(uMap,vUv).rgb;
+  if (uLightWeight > 0.) {
+    vec2 uv = vUv * uLightUV.xy + uLightUV.zw;
+    color += uLightWeight * nightLights(uv, d);
+  }
+  color *= 1. - mist * 0.48;
   color += mist * vec3(0.055,0.12,0.24) * (0.06 + 0.84 * day);
   gl_FragColor = vec4(color + limbLight(mu, d, day), uFade);
 }

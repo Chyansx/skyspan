@@ -21,7 +21,9 @@ export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q, ice = true }
   // 千米以下视野的粗预览若只采真实格网，屏幕会退化成一片纯色。
   // 减少预览像素，仍保留在该分辨率下能辨认的地形频带。
   const near = pxPerRad > 60000;
-  const budget = q >= 0.99 ? PATCH_MAX_PX : near ? 48000 : 250000;
+  // 整幅覆盖失效时先在本帧算一张小图，Worker 继续输出预览和精细图。
+  const budget = q === 0 ? (near ? 7200 : 36000)
+    : q >= 0.99 ? PATCH_MAX_PX : near ? 48000 : 250000;
   const scale = Math.min(1.05, Math.sqrt(budget / Math.max(1, w * h)));
   const pw = Math.max(4, Math.ceil(w * scale));
   const ph = Math.max(4, Math.ceil(h * scale));
@@ -29,16 +31,16 @@ export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q, ice = true }
   // 1) 矢量陆海/湖泊/冰面类型图（扫描线光栅化，补丁分辨率；含湖泊洞与经度环绕副本）
   const types = new Uint8Array(pw * ph);
   const s = pxPerRad * Math.PI / 180;      // 屏幕 px / 度
-  const k = s * scale;                      // 补丁 px / 度
-  const ax = k, bx = (w / 2 - lon * s) * scale;
-  const ay = -k, by = (h / 2 + lat * s) * scale;
-  rasterTypes(types, pw, ph, getLandPolygons(), ax, bx, ay, by, 1, 360 * k);
-  rasterTypes(types, pw, ph, getLakePolygons(), ax, bx, ay, by, 2, 360 * k);
-  if (ice) rasterTypes(types, pw, ph, getIcePolygons(), ax, bx, ay, by, (p) => (p.shelf ? 4 : 3), 360 * k);
+  // 分辨率取整后，按每轴实际像素数重算格心。小预览与大图的地理边界完全重合。
+  const ax = s * pw/w, bx = pw/2 - lon*ax;
+  const ay = -s * ph/h, by = ph/2 - lat*ay;
+  rasterTypes(types, pw, ph, getLandPolygons(), ax, bx, ay, by, 1, 360 * ax);
+  rasterTypes(types, pw, ph, getLakePolygons(), ax, bx, ay, by, 2, 360 * ax);
+  if (ice) rasterTypes(types, pw, ph, getIcePolygons(), ax, bx, ay, by, (p) => (p.shelf ? 4 : 3), 360 * ax);
 
   const hs = new Float32Array(pw * ph);
   return {
-    lon, lat, zoom, pxPerRad, w, h, q, near, pw, ph, scale, types, hs,
+    lon, lat, zoom, pxPerRad, w, h, q, near, pw, ph, types, hs,
     img: { data: new Uint8ClampedArray(pw * ph * 4), width: pw, height: ph },
     phase: 0, row: 0, t0
   };
@@ -48,25 +50,25 @@ export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q, ice = true }
 export function stepPatchJob(j, budgetMs = 7) {
   const pnow = nowMs;
   const t0 = pnow();
-  const pw = j.pw, ph = j.ph, scale = j.scale, types = j.types, hs = j.hs, d = j.img.data;
+  const pw = j.pw, ph = j.ph, types = j.types, hs = j.hs, d = j.img.data;
   const s = j.pxPerRad * Math.PI / 180;
   const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
   const smooth = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
-  const camLon = j.lon, camLat = j.lat, screenW = j.w, screenH = j.h;
+  const camLon = j.lon, camLat = j.lat;
+  const lonStep = j.w/(pw*s), latStep = j.h/(ph*s);
 
   // ---- 阶段 0：逐像素真实高程采样（双三次格网 + 细节噪声，按类型分支） ----
   if (j.phase === 0) {
-    const cellDeg = 1 / (s * scale);
-    const coarse = (j.q < 0.99 && !j.near) || cellDeg >= ELEV_DEG;
+    const coarse = (j.q < 0.99 && !j.near) || latStep >= ELEV_DEG;
     while (j.row < ph) {
       const y = j.row;
-      const lat = camLat - ((y + 0.5) / scale - screenH / 2) / s;
+      const lat = camLat - (y + 0.5 - ph/2)*latStep;
       const laOk = Math.max(-89.99, Math.min(89.99, lat));
       // 经纬等距纹理的南北采样间距较大，按它裁掉会混叠的高频。
-      const mpp = cellDeg * 111320;
+      const mpp = latStep * 111320;
       const base = y * pw;
       for (let x = 0; x < pw; x++) {
-        const lonRaw = camLon + ((x + 0.5) / scale - screenW / 2) / s;
+        const lonRaw = camLon + (x + 0.5 - pw/2)*lonStep;
         const lon = ((lonRaw + 540) % 360) - 180;
         const tp = types[base + x];
         if (coarse) {
@@ -94,16 +96,15 @@ export function stepPatchJob(j, budgetMs = 7) {
 
   // ---- 阶段 1：分层设色 + 山体阴影 + 裸岩/雪线 + 冰川/冰盖 ----
   if (j.phase === 1) {
-    const cellDeg = 1 / (s * scale);
     const lut = elevationColorLUT();
     const landLut = lut.land, seaLut = lut.sea;
     const LAKE_R = 51, LAKE_G = 131, LAKE_B = 202;
     while (j.row < ph) {
       const y = j.row;
-      const lat = camLat - ((y + 0.5) / scale - screenH / 2) / s;
+      const lat = camLat - (y + 0.5 - ph/2)*latStep;
       const laRad = lat * Math.PI / 180;
-      const rowMpp = cellDeg * 111320 * Math.max(0.02, Math.cos(laRad));
-      const latMpp = cellDeg * 111320;
+      const rowMpp = lonStep * 111320 * Math.max(0.02, Math.cos(laRad));
+      const latMpp = latStep * 111320;
       const exaggeration = 1.45 + 3.25 * Math.min(1, latMpp / 1600);
       const polar = Math.max(0, Math.min(1, (Math.abs(lat) - 66) / 12));
       const absLat = Math.abs(lat);

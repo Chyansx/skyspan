@@ -28,6 +28,11 @@ export class App {
     const solar = new SolarScene(canvas, context);
     await solar.init(progress);
     const app = new App(solar);
+    // 在首帧前提交跨尺度主路径的着色器，避免靠近时才同步编译。
+    // 只准备太阳、地球和球面窗口，其他天体继续按需创建。
+    for (const object of [solar.bodies.get('sun').root, solar.bodies.get('earth').root, app.detail.mesh]) {
+      solar.renderer.compile(object, solar.camera, solar.scene);
+    }
     await progress('正在渲染视图', 0.97);
     app.loop();
     return app;
@@ -82,6 +87,7 @@ export class App {
     this._target = new THREE.Vector3(); this._camPos = new THREE.Vector3(); this._look = new THREE.Vector3();
     this._earthPos = new THREE.Vector3(); this._tmpPos = new THREE.Vector3();
     // 过渡插值用：轨道/近地两套相机位姿
+    this._northAxis = new THREE.Vector3(0,1,0);
     this._p1 = new THREE.Vector3(); this._d1 = new THREE.Vector3(); this._u1 = new THREE.Vector3();
     this._p2 = new THREE.Vector3(); this._d2 = new THREE.Vector3(); this._u2 = new THREE.Vector3();
     this._n1 = 1; this._f1 = 1; this._n2 = 1; this._f2 = 1;
@@ -172,7 +178,7 @@ export class App {
     const d = this.fitView ? pose.distance : num('dist', pose.distance);
     this.cam.distance = Math.max(min, Math.min(max, d > 0 ? d : pose.distance));
     this.cam.yaw = wrapAngle(num('yaw', pose.yaw));
-    this.cam.pitch = Math.max(-1.45, Math.min(1.45, num('pitch', pose.pitch)));
+    this.cam.pitch = this.clampPitch(num('pitch', pose.pitch));
     this.cam.fromEarth = id === 'moon' && params.get('from') === 'earth';
     if (this.cam.fromEarth) this.alignMoonView(this.cam);
     if (view === 'surface') {
@@ -796,7 +802,7 @@ export class App {
     this.cam.target.copy(earthPos);
     this.cam.distance = SURFACE_RADIUS + height;
     this.cam.yaw = Math.atan2(wd.x, wd.z);
-    this.cam.pitch = Math.max(-1.45, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, wd.y)))));
+    this.cam.pitch = Math.atan2(wd.y, Math.hypot(wd.x, wd.z));
     this.surf.tilt = this.surf.heading = 0;
     this.probePin = null; this.probe = null; this.ui.setProbe(null);
     this._pendingCity = null;
@@ -837,13 +843,25 @@ export class App {
     return true;
   }
 
+  // 地表允许到南北纬 85°。在 J2000 坐标里按同一个纬度限制旋转，
+  // 这样拉远、分享和再次靠近时不会把极区位置截到 1.45 弧度（83.1°）。
+  clampPitch(pitch) {
+    if (this.focusId !== 'earth') return THREE.MathUtils.clamp(pitch, -1.45, 1.45);
+    const axis = this._nadTmp.copy(this._northAxis).applyQuaternion(earthQuat(this.jd));
+    // sin(纬度) = dot(相机方向, 真北) = k sin(pitch + offset)。
+    const horizontal = axis.x * Math.sin(this.cam.yaw) + axis.z * Math.cos(this.cam.yaw);
+    const offset = Math.atan2(horizontal, axis.y);
+    const limit = Math.asin(Math.min(1, Math.sin(85 * DEG) / Math.hypot(horizontal, axis.y)));
+    return THREE.MathUtils.clamp(pitch, -limit - offset, limit - offset);
+  }
+
   // 键盘、鼠标和触屏手动旋转都会接管当前镜头，不与飞行动画或向地跟随争用角度。
   rotateOrbit(yaw, pitch) {
     if (this.camTrace) this.fitView = null;
     this.camTrace = this._pendingCity = null;
     this.cam.fromEarth = false;
     this.cam.yaw += yaw;
-    this.cam.pitch = Math.max(-1.45, Math.min(1.45, this.cam.pitch + pitch));
+    this.cam.pitch = this.clampPitch(this.cam.pitch + pitch);
   }
 
   // 保持近景距离，光轴与地心至月心的方向平行。上方指向赤道北极的投影。
@@ -1207,7 +1225,12 @@ export class App {
       target.z + distance * cp * Math.cos(yaw)
     );
     this._d1.set(target.x - this._p1.x, target.y - this._p1.y, target.z - this._p1.z).normalize();
-    this._u1.set(0, 1, 0);
+    this._u1.copy(this._northAxis);
+    if (this.focusId === 'earth') {
+      // 靠近地球时预先对齐当日真极轴。J2000 北极与它有岁差，直接切换会让地图旋转。
+      const mix = THREE.MathUtils.smoothstep(distance - SURFACE_RADIUS, EXIT_HEIGHT, 2 * EXIT_HEIGHT);
+      if (mix < 1) this._u1.applyQuaternion(earthQuat(this.jd)).lerp(this._northAxis, mix);
+    }
     this._n1 = Math.max(0.05, distance * 1e-5);
     this._f1 = Math.max(distance * 60, 2e12);
   }
@@ -1300,7 +1323,11 @@ export class App {
     // 快速反向滚动时按实际视距收回网格，避免已超出窗口仍遮住底球。
     const extent = this.earthBlend || this.blendFlight ? 1 :
       1 - THREE.MathUtils.smoothstep(this.cam.distance - SURFACE_RADIUS, EXIT_HEIGHT, 2 * EXIT_HEIGHT);
-    this.applyEarthFade(fade * extent);
+    // 长距离缩放可能在定时淡入结束前已接近山脉。按实际高度提前显露矢量地表，
+    // 避免低分辨率的整球纹理一直放大到百米视野。跨目标飞行仍等镜头对齐。
+    const byHeight = this.earthBlend && !this.blendFlight
+      ? 1 - THREE.MathUtils.smoothstep(this.zoomMeters(), 1.2e6, 3.6e6) : 0;
+    this.applyEarthFade(Math.max(fade, byHeight) * extent);
 
     // 保持镜头光轴指向天体，通过偏轴投影为上下两侧的导航控件留白。
     // 全景按视野大小逐渐留出导航区，地表恢复居中投影。
@@ -1345,7 +1372,7 @@ export class App {
     const fov = 2 * d * Math.tan(HALF_FOV) * innerWidth / innerHeight;
     const metres = this.zoomMeters();
     const span = viewSpan(metres / (this.earthBlend ? Math.cos(this.surf.tilt) : 1), innerWidth, innerHeight);
-    const surface = this.surfBlend > 0.5;
+    const surface = this.blendFlight ? this.surfBlend > 0.5 : !!this.earthBlend;
 
     const levelKey = surface ? 'surface' :
       overviewLevel(d, this.frame.overviewScale) || (this.focusId === 'earth' ? 'earth' : null);

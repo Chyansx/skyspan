@@ -138,7 +138,7 @@ test('高倍起伏跨过日界线，预览与完整窗口在雪面也保留层�
     assert.ok(Math.abs(land(180)-land(-180)) < 1e-6);
     assert.ok(Math.abs(sea(180)-sea(-180)) < 1e-6);
   }
-  for (const q of [0.35,1]) {
+  for (const q of [0,0.35,1]) {
     const p = createPatchJob({lon:86.925, lat:27.988, zoom:220000, pxPerRad:6e7, w:320, h:180, q});
     stepPatchJob(p,Infinity);
     const green = p.img.data.filter((_,i) => i%4===1);

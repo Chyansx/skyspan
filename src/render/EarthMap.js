@@ -1,6 +1,6 @@
 // 地球近地纹理：按球面窗口合成高程、矢量地物、晨昏线与城市照明。
 // 数据：Natural Earth 1:10m 陆地/湖泊/河流/冰川/建成区/公路 + 0.1° 全球高程/水深格网（Mapzen/AWS Terrain Tiles 重采样，真实数据内嵌）
-// 等距圆柱投影。高程窗口未到达时复用轨道上的地球纹理，晨昏线按时刻缓存。
+// 等距圆柱投影。高程窗口未到达时用相同数据生成预览，晨昏线按时刻缓存。
 import { getLandPolygons, getLakePolygons, getRivers, decodeNightCities, getIcePolygons, getUrbanPolygons, getRoads } from '../data/coastlines.js';
 
 import { createPatchWorker } from '../core/workers.js';
@@ -10,6 +10,9 @@ import { ephemeris, helioPositionOf } from '../core/ephemeris.js';
 import { createPatchJob, stepPatchJob } from './patchCore.js';
 import { bboxOf } from './raster.js';
 
+// 这些画布只用于地表纹理合成。频繁读取位图并叠加密集灯光时优先使用
+// CPU 后备存储，避免把数千次 screen 合成与 WebGL 场景挤在同一 GPU 队列上。
+const MAP_CONTEXT = { willReadFrequently: true };
 const DN_W = 1024, DN_H = 512;          // 晨昏线缓存分辨率（0.35°/px，暮光过渡更平滑）
 const COAST_DETAIL_ZOOM = 4.2;          // 近景的海岸线与湖岸线使用更细的描边
 const nowMsLocal = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -33,11 +36,19 @@ function twilightColors() {
   return new Uint32Array(rgba.buffer);
 }
 
+function patchCanvas(job, previous) {
+  const canvas = previous ?? document.createElement('canvas');
+  const { pw, ph, img } = job;
+  if (canvas.width !== pw) canvas.width = pw;
+  if (canvas.height !== ph) canvas.height = ph;
+  canvas.getContext('2d', MAP_CONTEXT).putImageData(new ImageData(img.data, pw, ph), 0, 0);
+  return canvas;
+}
+
 export class EarthMap {
-  constructor(canvas, layers, globeMap) {
-    this.globeMap = globeMap;
+  constructor(canvas, layers) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext('2d', MAP_CONTEXT);
     this.layers = layers;
     this.cam = { lon: 105, lat: 30, zoom: 1.5 };
     this.jd = null;              // 当前仿真时刻（App 每帧注入）
@@ -49,10 +60,10 @@ export class EarthMap {
     this.quality = 1;                // 期望档位（EarthDetail 每帧注入：交互 0.35 / 静止 1）
     this._job = null;                // 正在分帧计算的补丁任务
     this._elevPatch = null;          // 当前显示的补丁画布
-    this._elevMeta = null;           // { baseKey, q, lon, lat, zoom, scale, pw, ph, ms }
+    this._elevMeta = null;           // 最近一次完成的异步窗口及其精度
     this._patchAlt = null;           // 备用画布（后台绘制，完成后交换）
     this._patchDirty = false;        // 新补丁完成通知（EarthDetail 合成窗口纹理后清除）
-    // 补丁 Worker：可用时整块异步计算（主线程零占用），不可用/失败回退主线程分帧
+    // 补丁 Worker 不可用或失败时回退主线程分帧。
     this._worker = null; this._workerBroken = false;
     this._wjob = null; this._wseq = 0;
   }
@@ -132,10 +143,10 @@ export class EarthMap {
       world.width = w; world.height = h;
       this._dnColors = twilightColors();
       this._dnCos = new Float64Array(w);
-      this._dnImage = world.getContext('2d').createImageData(w, h);
+      this._dnImage = world.getContext('2d', MAP_CONTEXT).createImageData(w, h);
     }
     const world = this._dnWorld;
-    const c = world.getContext('2d');
+    const c = world.getContext('2d', MAP_CONTEXT);
     const img = this._dnImage;
     const d = new Uint32Array(img.data.buffer);
     // 每列的时角与纬度无关，每行的太阳高度只差一个乘加。
@@ -160,7 +171,7 @@ export class EarthMap {
     if (this._glowSprite) return this._glowSprite;
     const sprite = document.createElement('canvas');
     sprite.width = sprite.height = 64;
-    const ctx = sprite.getContext('2d');
+    const ctx = sprite.getContext('2d', MAP_CONTEXT);
     const g = ctx.createRadialGradient(32,32,0,32,32,32);
     g.addColorStop(0, 'rgba(255,238,190,1)');
     g.addColorStop(0.14, 'rgba(255,204,129,0.75)');
@@ -171,8 +182,18 @@ export class EarthMap {
     return this._glowSprite = sprite;
   }
 
+  // 远处直接采整球灯光，数千座城市无需在每次缩放时重新混合光斑。
+  // 当纹理密度超过全球原图的 4096 / 360 px/度，逐步改用局部绘制。
+  get orbitalLights() {
+    if (!this.layer('urban') || !this.layer('dayNight')) return 0;
+    const t = Math.min(1, Math.max(0, (this.pxPerRad * Math.PI / 180 - 12) / 24));
+    return 1 - t*t*(3 - 2*t);
+  }
+
   /** 以 GeoNames 的人口权重绘制聚居点，近景同时保留中心与向外衰减的散射光。 */
   drawNightLights(ctx) {
+    const weight = 1 - this.orbitalLights;
+    if (!weight) return;
     const { lonS, sl, cl } = this.solarState(this.jd);
     const px = this.pxPerRad * Math.PI / 180;
     const spread = Math.min(115, 5 + px * 0.25);
@@ -188,9 +209,9 @@ export class EarthMap {
       if (night <= 0.02) continue;
       const halo = spread * (0.14 + 0.86 * pw * pw);
       const r = (1.5 + 5.2*pw) * Math.min(1, 0.38 + px / 72);
-      ctx.globalAlpha = night * (0.07 + 0.23 * pw);
+      ctx.globalAlpha = weight * night * (0.07 + 0.23 * pw);
       ctx.drawImage(sp, x-halo, y-halo, 2*halo, 2*halo);
-      ctx.globalAlpha = night * (0.22 + 0.51*pw);
+      ctx.globalAlpha = weight * night * (0.22 + 0.51*pw);
       ctx.drawImage(sp, x-r, y-r, 2*r, 2*r);
     }
     ctx.restore();
@@ -201,7 +222,7 @@ export class EarthMap {
     if (!this._urbanTile) {
       const tile = document.createElement('canvas');
       tile.width = tile.height = 512;
-      const c = tile.getContext('2d');
+      const c = tile.getContext('2d', MAP_CONTEXT);
       const rng = mulberry32(1279);
       const sp = this.lightSprite();
       c.globalCompositeOperation = 'lighter';
@@ -241,7 +262,7 @@ export class EarthMap {
   // 轮廓内的小块街区不会被一起模糊，夜景也不会露出整块矢量填色的硬边。
   urbanGlow(s) {
     const size = Math.max(5, Math.min(28, s * 0.052));
-    const c = this._urbanGlow ??= document.createElement('canvas').getContext('2d');
+    const c = this._urbanGlow ??= document.createElement('canvas').getContext('2d', MAP_CONTEXT);
     const w = Math.ceil(this.w / size), h = Math.ceil(this.h / size);
     if (c.canvas.width !== w || c.canvas.height !== h) {
       c.canvas.width = w;
@@ -284,21 +305,24 @@ export class EarthMap {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, this.w, this.h);
 
-    if (this.patchEnabled) this.drawElevationView(ctx);
+    const draft = this.patchEnabled && this.drawElevationView(ctx);
+    // 首帧预览里已有海陆、水体和冰盖。广域窗口先显示这些轮廓，等同一块的
+    // 异步预览就绪再补投影线条，避免滑过大洲时反复描画数十万个顶点。
+    const broadDraft = draft && this.cam.zoom < 16;
     if (this.layer('graticule')) this.drawGraticule(ctx);
-    if (this.layer('coast')) this.drawLand(ctx);
+    if (!broadDraft && this.layer('coast')) this.drawLand(ctx);
     // 河流与冰面绘制在陆地填色之后，否则关闭海拔图层时会被不透明陆地色覆盖
-    if (this.layer('rivers')) this.drawRivers(ctx);
+    if (!broadDraft && this.layer('rivers')) this.drawRivers(ctx);
     if (this.layer('ice')) this.drawIce(ctx);
     if (this.layer('dayNight') && this.jd != null) {
       this.drawWorldLayer(ctx, this.buildDayNightWorld(this.jd), 1);
     }
     // 人造地物（路网/建成区）绘制在晨昏线遮罩之后：夜面以自发光色呈现，昼面呈自然色
     if (this.layer('urban')) {
-      this.drawUrban(ctx);
+      if (!broadDraft) this.drawUrban(ctx);
       if (this.layer('dayNight') && this.jd != null) this.drawNightLights(ctx);
     }
-    if (this.layer('roads')) this.drawRoads(ctx);
+    if (!broadDraft && this.layer('roads')) this.drawRoads(ctx);
 
     ctx.globalAlpha = 1;
   }
@@ -329,13 +353,17 @@ export class EarthMap {
     return this.patchEnabled && !!(this._job || this._wjob || this.patchReady);
   }
 
-  startJob() {
-    const baseKey = this.patchBaseKey();
-    const q = this._elevMeta?.baseKey === baseKey ? this.quality : 0.35;
-    const job = {
+  patchRequest(baseKey, q) {
+    return {
       baseKey, q, lon: this.cam.lon, lat: this.cam.lat, zoom: this.cam.zoom,
       pxPerRad: this.pxPerRad, w: this.w, h: this.h, ice: this.layer('ice')
     };
+  }
+
+  startJob() {
+    const baseKey = this.patchBaseKey();
+    const q = this._elevMeta?.baseKey === baseKey ? this.quality : 0.35;
+    const job = this.patchRequest(baseKey, q);
     if (!this._workerBroken && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof ImageBitmap !== 'undefined') {
       try {
         if (!this._worker) {
@@ -361,7 +389,7 @@ export class EarthMap {
         return;
       } catch { this.workerFailed(); }
     }
-    this._job = { ...createPatchJob(job), baseKey };
+    this._job = { ...createPatchJob(job), baseKey, ice: job.ice };
   }
 
   workerFailed() {
@@ -379,27 +407,45 @@ export class EarthMap {
     if (old?.close) old.close();
     else this._patchAlt = old;
     this._elevPatch = image;
-    const {baseKey, q, lon, lat, zoom, pxPerRad, w, h} = job;
-    this._elevMeta = {baseKey, q, lon, lat, zoom, pxPerRad, w, h, ms};
+    const {baseKey, q, lon, lat, zoom, pxPerRad, w, h, ice} = job;
+    this._elevMeta = {baseKey, q, lon, lat, zoom, pxPerRad, w, h, ice, ms};
     this._patchDirty = true;
   }
 
+  /** 返回 true 表示当前画布使用了同步小图，下一次异步合成会补齐细节。 */
   drawElevationView(ctx) {
     if (this.patchNeedsUpgrade()) this.startJob();
     const m = this._elevMeta;
-    // 窗口变化时先填好新露出的边缘。完整高程到达后无需再上传整张轨道底图。
-    if (!m || m.baseKey !== this.patchBaseKey()) this.drawWorldLayer(ctx, this.globeMap, 1);
-    if (!m || !this._elevPatch) return;
-    // 跨窗口重用上一个补丁时，同时变换中心、比例和跨日界线的经度差。
-    const ratio = this.pxPerRad / m.pxPerRad;
-    if (ratio < 0.4 || ratio > 2.5) return;
-    const s = this.pxPerRad * Math.PI / 180;
-    const w = m.w * ratio, h = m.h * ratio;
-    const dx = ((m.lon - this.cam.lon + 540) % 360 - 180) * s + (this.w - w) / 2;
-    const dy = (this.cam.lat - m.lat) * s + (this.h - h) / 2;
+    const key = this.patchBaseKey();
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this._elevPatch, dx, dy, w, h);
+    // 预览图只需双线性放大，完整窗口缩小时再用高质量过滤。
+    ctx.imageSmoothingQuality = this.quality < 1 ? 'low' : 'high';
+    if (m?.baseKey === key) {
+      ctx.drawImage(this._elevPatch, 0, 0, this.w, this.h);
+      return false;
+    }
+
+    // 只复用完整覆盖新视野的旧图。局部叠加在颜色不同的轨道底图上会留下矩形接缝。
+    if (m && m.ice === this.layer('ice')) {
+      const ratio = this.pxPerRad / m.pxPerRad;
+      const s = this.pxPerRad * Math.PI / 180;
+      const w = m.w * ratio, h = m.h * ratio;
+      const x = ((m.lon - this.cam.lon + 540) % 360 - 180) * s + (this.w - w) / 2;
+      const y = (this.cam.lat - m.lat) * s + (this.h - h) / 2;
+      if (ratio <= 2.5 && x <= 0 && y <= 0 && x+w >= this.w && y+h >= this.h) {
+        ctx.drawImage(this._elevPatch, x, y, w, h);
+        return false;
+      }
+    }
+    // 快速拖动或拉远时同步生成一幅低分辨率底图，沿用同一格网、海岸和高程色带。
+    if (this._draftKey !== key) {
+      const draft = createPatchJob(this.patchRequest(key, 0));
+      stepPatchJob(draft, Infinity);
+      this._draft = patchCanvas(draft, this._draft);
+      this._draftKey = key;
+    }
+    ctx.drawImage(this._draft, 0, 0, this.w, this.h);
+    return true;
   }
 
   /** 无 Worker 时按帧推进同一套计算，目标已改变则立刻放弃过期行。 */
@@ -408,10 +454,7 @@ export class EarthMap {
     if (!j) return;
     if (!this.patchEnabled || this.patchBaseKey() !== j.baseKey) { this._job = null; return; }
     if (!stepPatchJob(j, budgetMs)) return;
-    const cv = this._patchAlt || document.createElement('canvas');
-    cv.width = j.pw;
-    cv.height = j.ph;
-    cv.getContext('2d').putImageData(new ImageData(j.img.data, j.pw, j.ph), 0, 0);
+    const cv = patchCanvas(j, this._patchAlt);
     this._job = null;
     this.finishPatch(j, cv, nowMsLocal() - j.t0);
   }
