@@ -3,11 +3,7 @@ const svg = content => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" 
 const path = d => svg(`<path d="${d}"/>`);
 
 export const ICONS = {
-  logo: `<svg aria-hidden="true" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.75">
-    <circle cx="20" cy="20" r="14.3"/>
-    <path d="M30 8.8 4.2 26.3m31.6-12.6L10 31.2" stroke-linecap="round"/>
-    <circle cx="30.6" cy="8.4" r="3.35" stroke="#090b0f" fill="currentColor" stroke-width="1.35"/>
-  </svg>`,
+  logo: '<svg aria-hidden="true" viewBox="0 0 40 40" fill="currentColor"><use href="#skyspan-mark"/></svg>',
   eye: svg('<path d="M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12Z"/><circle cx="12" cy="12" r="3.2"/>'),
   hidden: path('M3 3l18 18M9 5.5Q10 5 12 5q6 0 10 7l-3 4m-3 2q-2 1-4 1-6 0-10-7l3-4m4 3a3 3 0 0 0 4 4'),
   search: svg('<circle cx="10.5" cy="10.5" r="7.2"/><path d="m16 16 5 5"/>'),
