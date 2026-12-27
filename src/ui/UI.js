@@ -272,10 +272,10 @@ export class UI {
 
     // 探针复制
     const probe = el('surface-probe');
-    probe.title = '点击复制坐标';
+    probe.title = '复制测点读数';
     const copyProbe = () => {
       if (!this._probeInfo) return;
-      this.copyText(this._probeInfo.text, '已复制探针读数');
+      this.copyText(this._probeInfo.text, '已复制测点读数');
     };
     probe.addEventListener('click', copyProbe);
     probe.addEventListener('keydown', (e) => {
@@ -957,7 +957,8 @@ export class UI {
     const node = el('surface-probe');
     const pin = el('probe-pin');
     if (!node) return;
-    if (info && node.textContent !== info.text) node.textContent = info.text;
+    if (info && node.firstChild.textContent !== info.text) node.firstChild.textContent = info.text;
+    node.classList.toggle('pinned', !!info?.pinned);
     const rect = info && placeProbe(info.x, info.y, node.offsetWidth, node.offsetHeight,
       innerWidth, innerHeight, this.labelBounds);
     if (!rect) {
@@ -968,11 +969,10 @@ export class UI {
       return;
     }
     this._probeInfo = info;
-    node.classList.toggle('pinned', !!info.pinned);
     if (info.pinned) {
       node.setAttribute('role', 'button');
       node.setAttribute('tabindex', '0');
-      node.setAttribute('aria-label', '复制探针读数：' + info.text);
+      node.setAttribute('aria-label', '复制测点读数：' + info.text);
     } else {
       node.removeAttribute('role'); node.removeAttribute('tabindex'); node.removeAttribute('aria-label');
     }

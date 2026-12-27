@@ -208,7 +208,7 @@ export function shell(helpRows) {
     </section>
     <div id="hover-tip" role="tooltip"></div>
     <div id="probe-pin" aria-hidden="true"></div>
-    <div id="surface-probe"></div>
+    <div id="surface-probe"><span></span>${ICONS.copy}</div>
     <div id="toast" role="status" aria-live="polite"></div>
     <dialog id="copy-dialog" class="glass" aria-label="手动复制">
       <form method="dialog">

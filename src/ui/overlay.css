@@ -11,46 +11,53 @@
 .label i { flex: none }
 .label.moon { font-size: 12px; color: var(--dim) }
 .label.earth { color: #b9dcff; font-weight: 600 }
-.label.sun { color: var(--accent); font-weight: 600 }
+.label.sun { color: #ffe1a5; font-weight: 600 }
 .label.dwarf,.label.minor,.label.comet { color: #b8c1d2; font-size: 12px }
 .label.city,.label.geography {
   gap: 7px; padding: 0 3px; color: white;
   font-size: 13px; font-weight: 500; text-shadow: 0 1px 3px #000,0 0 6px #000,0 0 9px #000;
 }
 .label.city i,.label.geography i {
-  width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+  width: 6px; height: 6px; border-radius: 50%; background: #ffdfa8;
   box-shadow: 0 0 0 1px #231d12b0, 0 1px 4px #000;
 }
 .label.geography i { border-radius: 0; background: white; transform: rotate(45deg) }
 
-/* ============ 悬停提示 / 地表探针 / 钉点 ============ */
-#hover-tip{
-  position:fixed;z-index:3;pointer-events:none;padding:5px 11px;border-radius:8px;font-size:12.5px;color:var(--text);
-  background:rgba(10,16,28,.82);border:1px solid var(--stroke);
-  opacity:0;transform:translateY(4px);transition:opacity .15s ease,transform .15s ease;white-space:nowrap;
+/* 读数、操作提示与通知共用一层深色底，浅色地形上也能看清。 */
+#hover-tip,#surface-probe,#toast,#time-preview,.tool-set .icon-btn::after,.tl-nav .icon-btn::after {
+  pointer-events: none; border-radius: 5px; background: var(--float); border: 1px solid var(--stroke);
+  color: var(--text); padding: 6px 10px; font-size: 12px; font-weight: 400; line-height: 1.45;
+  white-space: nowrap; text-shadow: none; box-shadow: 0 4px 14px #0003;
 }
-#hover-tip.show{opacity:1;transform:translateY(0)}
-#surface-probe{
-  position:fixed;z-index:3;left:0;top:0;transform:translate(-50%,-100%);pointer-events:none;padding:6px 11px;border-radius:9px;
-  font-size:11.5px;font-family:var(--mono);font-variant-numeric:tabular-nums;color:#ebf6ff;background:rgba(10,16,28,.86);
-  border:1px solid rgba(255,198,107,.28);white-space:nowrap;opacity:0;transition:opacity .14s ease,border-color .15s;
+#hover-tip,#surface-probe,#probe-pin {
+  position: fixed; z-index: 3; opacity: 0; transition: opacity .15s, transform .16s;
 }
-#surface-probe.show{opacity:1}
-#surface-probe.pinned{pointer-events:auto;cursor:pointer;border-color:rgba(109,184,255,.55);color:#d5e9ff}
-#surface-probe.pinned:hover{border-color:var(--accent-2)}
-#probe-pin{
-  position:fixed;z-index:3;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;pointer-events:none;
-  border:2px solid var(--accent-2);box-shadow:0 0 12px rgba(109,184,255,.8),inset 0 0 0 3px rgba(4,10,20,.55);
-  opacity:0;transform:scale(.5);transition:opacity .16s ease,transform .2s ease;
+#hover-tip { transform: translateY(4px) }
+#hover-tip.show { opacity: 1; transform: translateY(0) }
+#surface-probe {
+  display: flex; align-items: center; gap: 9px; left: 0; top: 0; transform: translate(-50%,-100%);
+  font: 12px/1.55 var(--mono); font-variant-numeric: tabular-nums;
+  width: max-content; max-width: calc(100vw - 18px); white-space: normal; text-wrap: balance;
 }
-#probe-pin.show{opacity:1;transform:scale(1);animation:pinPulse 2s ease-in-out infinite}
-@keyframes pinPulse{0%,100%{box-shadow:0 0 8px rgba(109,184,255,.6),inset 0 0 0 3px rgba(4,10,20,.55)}50%{box-shadow:0 0 18px rgba(109,184,255,1),inset 0 0 0 3px rgba(4,10,20,.55)}}
+#surface-probe.show { opacity: 1 }
+#surface-probe.pinned { pointer-events: auto; cursor: pointer; border-color: var(--stroke-2) }
+#surface-probe.pinned:hover { border-color: var(--accent-2) }
+#surface-probe svg { width: 15px; height: 15px; color: var(--accent) }
+#surface-probe:not(.pinned) svg { display: none }
+#probe-pin {
+  pointer-events: none; display: grid; place-items: center;
+  width: 16px; height: 16px; margin: -8px; border-radius: 50%; border: 1.5px solid #fff;
+  box-shadow: 0 0 0 1px #070d15ba, inset 0 0 0 1px #070d15ba; transform: scale(.65);
+}
+#probe-pin::before { content: ''; width: 4px; height: 4px; background: white; border-radius: 50%; box-shadow: 0 0 0 1px #070d15cc }
+#probe-pin.show { opacity: 1; transform: scale(1) }
 
-/* ============ Toast ============ */
-#toast{position:absolute;top:calc(var(--safe-t) + 84px);left:50%;transform:translate(-50%,-6px);padding:8px 14px;border-radius:6px;
-  background:rgba(10,16,28,.9);border:1px solid var(--stroke);font-size:12px;color:var(--text);
-  opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;z-index:45;white-space:nowrap;max-width:calc(100vw - 32px);overflow:hidden;text-overflow:ellipsis;backdrop-filter:blur(12px)}
-#toast.show{opacity:1;transform:translate(-50%,0)}
+#toast {
+  position: absolute; top: calc(var(--safe-t) + 84px); left: 50%; z-index: 45;
+  transform: translate(-50%,-6px); padding: 8px 14px; font-size: 13px;
+  opacity: 0; transition: opacity .2s,transform .2s; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis;
+}
+#toast.show { opacity: 1; transform: translate(-50%,0) }
 
 @keyframes cardIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
 @keyframes dropIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}

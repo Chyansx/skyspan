@@ -9,6 +9,7 @@
   max-height: calc(100% - var(--header-y) - var(--safe-b) - 80px);
 }
 @media (min-width: 961px) and (min-height: 541px) {
+  #layer-panel { width: clamp(246px,17vw,310px); padding-inline: 18px }
   .panel { max-height: calc(100% - var(--header-y) - var(--bottom) - var(--tools-gap) - 110px) }
 }
 .panel.open { display: flex; animation: dropIn .22s cubic-bezier(.2,.65,.2,1) }
