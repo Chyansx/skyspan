@@ -1,6 +1,6 @@
 {
   "name": "时间弹层/跳转/倒放/分享",
-  "url": "/?view=solar&t=2026-06-21T12:00:00Z",
+  "url": "/?view=solar&focus=sun&t=2026-06-21T12:00:00Z",
   "width": 1440,
   "height": 900,
   "steps": [
@@ -29,7 +29,7 @@
     {"type":"check","label":"暂停并恢复正放","expr":"!__solarApp.playing && !__solarApp.reverse","expect":true},
     {"type":"key","key":"u"},
     {"type":"wait","expr":"window.__copied===location.href"},
-    {"type":"check","label":"分享链接能还原全景、时间和相机参数","expr":"(()=>{const p=new URL(location).searchParams;return p.get('view')==='solar' && p.get('fit')==='1' && p.get('focus')==='sun' && ['t','dist','yaw','pitch'].every(k=>!!p.get(k)) && Number(p.get('dist'))===__solarApp.cam.distance})()","expect":true},
+    {"type":"check","label":"显式锁定太阳的旧链接保留日心全景、时间和相机参数","expr":"(()=>{const p=new URL(location).searchParams;return p.get('view')==='solar' && p.get('fit')==='1' && p.get('focus')==='sun' && ['t','dist','yaw','pitch'].every(k=>!!p.get(k)) && Number(p.get('dist'))===__solarApp.cam.distance})()","expect":true},
     {"type":"click","selector":"#time-range"},
     {"type":"key","key":"End","code":"End","vk":35},
     {"type":"wait","expr":"document.querySelector('#tl-date').textContent.startsWith('2100-01-01')"},

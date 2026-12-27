@@ -393,9 +393,9 @@ export class UI {
     el('primary-action').onclick = el('compact-action').onclick = () => {
       const body = this._lastInfo.body;
       if (this._hud?.surface) this.openExplorer('places', 'primary-action');
+      else if (this._overview()) this.h.onLevel('earth');
       else if (body.id === 'earth') this.h.onLevel('surface');
       else if (body.parent) this.h.onLabelClick(body.parent);
-      else if (this._overview()) this.h.onLevel('earth');
       else if (MOONS.some(m => m.parent === body.id)) {
         this.openExplorer('satellites', this.infoClosed ? 'compact-action' : 'primary-action');
         const first = MOONS.find(m => m.parent === body.id);
@@ -839,7 +839,7 @@ export class UI {
   }
 
   _overview() {
-    return this._lastInfo?.body.id === 'sun' && ['solar', 'inner', 'outer'].includes(this._activeLevel);
+    return ['sun', 'earth'].includes(this._lastInfo?.body.id) && ['solar', 'inner', 'outer'].includes(this._activeLevel);
   }
 
   syncPresentation() {

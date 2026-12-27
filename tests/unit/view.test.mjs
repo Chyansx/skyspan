@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { LEVELS, MIN_HEIGHT, ENTER_HEIGHT, EXIT_HEIGHT, SURFACE_RADIUS, advanceZoom, viewSpan, surfaceZoom, surfaceHeight } from '../../src/core/scale.js';
+import { OBLIQUITY, AU } from '../../src/data/constants.js';
 import { LayerManager } from '../../src/data/layers.js';
 import { BODY_BY_ID } from '../../src/data/bodies.js';
 import { readFileSync } from 'node:fs';
@@ -71,8 +73,10 @@ test('分季节取景时地球中央有日照和海陆交界，时间变化不�
       const eye = new Vector3().setFromSphericalCoords(1, Math.PI/2 - pose.pitch, pose.yaw);
       const sun = new Vector3().copy(pos).normalize().negate();
       const phase = eye.angleTo(sun) * 180 / Math.PI;
-      assert.ok(phase > 30 && phase < 73, `相位角 ${phase}`);
+      assert.ok(phase >= 32 && phase <= 68, `相位角 ${phase}`);
       const { lon, lat } = subsolarPoint(eye, jd);
+      assert.ok(Math.abs(eye.y * Math.cos(OBLIQUITY) + eye.z * Math.sin(OBLIQUITY)) >= 0.28);
+      assert.ok(realElevation(lon, lat) > 0, `${day} ${hour}h 星下点落在水面`);
       let land = 0, sea = 0;
       for (let dx=-42; dx<=42; dx+=7) {
         for (let dy=-42; dy<=42; dy+=7) {
@@ -109,6 +113,26 @@ test('竖屏重新容纳轨道后，预设、层级标记和分享参数仍指�
       assert.equal(overviewLevel(cam.distance, frame.overviewScale), id);
       assert.equal(params.get('view'), id);
       assert.ok(cam.distance * width/height >= distance * 0.89);
+    }
+  }
+});
+
+test('全景到地表按相同短边度量，慢帧和交界反向仍逐帧连续', () => {
+  for (const [w,h] of [[1440,900], [390,844], [844,390]]) {
+    const full = LEVELS.solar.distance * portraitLayout(w,h).overviewScale - SURFACE_RADIUS;
+    assert.equal(Math.round(viewSpan(full,w,h) / AU), 131);
+    assert.ok(viewSpan(MIN_HEIGHT,w,h) < 80);
+    let height = full;
+    for (const target of [ENTER_HEIGHT*0.95, EXIT_HEIGHT*1.1, MIN_HEIGHT, full]) {
+      const direction = Math.sign(target-height);
+      for (let i = 0; i < 500 && height !== target; i++) {
+        const next = advanceZoom(height, target, i%3 === 0 ? 0.15 : 1/90);
+        assert.ok((next-height)*direction > 0 && (target-next)*direction >= 0);
+        assert.ok(Math.abs(Math.log(next/height)) < 0.322);
+        if (next <= EXIT_HEIGHT) assert.ok(Math.abs(surfaceHeight(surfaceZoom(next)) - next) < 1e-7);
+        height = next;
+      }
+      assert.equal(height, target);
     }
   }
 });

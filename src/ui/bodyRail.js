@@ -54,7 +54,7 @@ export function viewThumbnail(params) {
     if (!params.has('lon') || !params.has('lat')) return ICONS.terrain;
     return regionThumbnail({lon: +params.get('lon'), lat: +params.get('lat')});
   }
-  if (params.get('focus') === 'sun' && ['inner','outer','solar'].includes(params.get('view'))) return ICONS.orbit;
+  if (['earth','sun'].includes(params.get('focus')) && ['inner','outer','solar'].includes(params.get('view'))) return ICONS.orbit;
   const moonDate = params.get('from') === 'earth' ? readTime(params, null) : null;
   return bodyThumbnail(params.get('focus'), moonDate);
 }

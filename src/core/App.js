@@ -4,7 +4,7 @@ import { SolarScene } from '../render/SolarScene.js';
 import { EarthDetail, EARTH_R, SHELL, earthFrame, dirEarth } from '../render/EarthDetail.js';
 import { UI } from '../ui/UI.js';
 import { paintPortraits } from '../ui/bodyRail.js';
-import { AU } from '../data/constants.js';
+import { AU, DEG, HALF_FOV } from '../data/constants.js';
 import { BODY_BY_ID } from '../data/bodies.js';
 import { figureExtent } from '../data/figures.js';
 import { LAYERS, LayerManager } from '../data/layers.js';
@@ -15,22 +15,13 @@ import { earthQuat, earthQuatInv } from './orientation.js';
 import { elevationAt, elevationLabel } from './terrain.js';
 
 import { MIN_JD, MAX_JD, clampTime, wrapLongitude, wrapAngle, encodeView, readTime, readLayers, overviewLevel, portraitLayout, portraitPose, portraitDiameter } from './viewState.js';
+import { LEVELS, SURFACE_RADIUS, MAX_DISTANCE, ENTER_HEIGHT, EXIT_HEIGHT, ZOOM_MIN, ZOOM_MAX,
+  MIN_HEIGHT, surfaceHeight, surfaceZoom, advanceZoom, viewSpan } from './scale.js';
+
 // 影响地球二维贴图内容的地表图层：仅这些图层切换时才需重建球面细节窗口
 const EARTH_LAYER_IDS = new Set(['coast', 'rivers', 'ice', 'roads', 'urban', 'graticule', 'elevation', 'dayNight']);
 
 const REDUCE_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-const LEVELS = {
-  solar:   { name:'太阳系', distance: 2.2e13, focus:'sun' },
-  outer:   { name:'外行星', distance: 1.2e13, focus:'sun' },
-  inner:   { name:'内行星', distance: 7.5e11, focus:'sun' },
-  earth:   { name:'地球近景', distance: 2.2e7, focus:'earth' }
-};
-const GLOBE_K = 2.32e7;            // 近地球面相机高度映射：alt(m) = GLOBE_K / zoom（zoom 2.4 ≈ 地月距离视角下地球填满屏幕）
-const ENTER_DIST = 1.55e7;         // 聚焦地球后低于此距离进入近地球面视图（alt ≈ 9.1e6 m）
-const ZOOM_MIN = 2.3;              // 近地视图最小 zoom（低于 2.4 自动退回轨道视角）
-const ZOOM_MAX = 220000;           // 近地视图最大 zoom（≈ 105 m 高度，约 0.1 m/px）
-const EXIT_ZOOM = 2.4;
-const DEG = Math.PI / 180;
 
 function fmtDistance(m) {
   if (m >= 0.05 * AU) return `${(m / AU).toFixed(m > 10 * AU ? 0 : 2)} AU`;
@@ -62,7 +53,7 @@ export class App {
     this.solar.scene.add(this.detail.group);
     this.earth = this.detail.earth;
 
-    // 相机：目标点 + 距离（米）+ 轨道角；distTarget 用于滚轮/按键缩放惯性平滑
+    // distance 是轨道相机距天体中心的距离，distTarget 是缩放目标（见 zoomMeters）。
     this.cam = { target: new THREE.Vector3(0, 0, 0), distance: LEVELS.solar.distance, yaw: 0.55, pitch: 0.45, distTarget: null };
     this.camTrace = null;     // 3D 平滑飞行动画状态
     this.focusId = 'sun';
@@ -71,8 +62,9 @@ export class App {
     this.speed = 86400;       // 默认 1 天/秒
     this.earthBlend = 0;      // 近地目标状态：0=轨道 1=近地球面（两者都是球体）
     this.surfBlend = 0;       // 连续过渡系数：随时间向 earthBlend 缓动，驱动相机/基础球/云层/补丁的连续淡入淡出
-    // 近地相机状态（经纬/缩放/倾角/方位/飞行）；zoomTarget/anchor 用于平滑缩放并锚定光标
-    this.surf = { lon: 108, lat: 30, zoom: 2.8, zoomTarget: null, anchorX: null, anchorY: null, tilt: 0, heading: 0, trace: null };
+    // 只有指定目的地的飞行需要混合两套位姿。滚轮越界时两侧的眼点已对齐，只需混合材质。
+    this.blendFlight = false;
+    this.surf = { lon: 108, lat: 30, zoom: 2.8, anchorX: null, anchorY: null, tilt: 0, heading: 0, trace: null };
     this.lastTime = performance.now();
     this._renderScale = 1;
     this._ftAvg = 16;
@@ -108,7 +100,7 @@ export class App {
       bodies: this.solar.bodies,
       onLevel: (k) => this.gotoLevel(k),
       onMoonView: () => this.toggleMoonView(),
-      onZoom: factor => this.earthBlend ? this.zoomGlobe(factor) : this.zoom(1 / factor),
+      onZoom: factor => this.zoom(1 / factor),
       onRecenter: () => this.recenter(),
       onCapture: () => this.saveImage(),
       getViewName: () => this.earthBlend
@@ -127,7 +119,7 @@ export class App {
       onSearch: (item) => this.searchTo(item),
       onLayer: (id, on) => this.layers.set(id, on),
       onLayersPreset: (mode) => this.applyLayerPreset(mode),
-      onExitSurface: () => this.exitSurface(),
+      onExitSurface: () => this.returnToOrbit(),
       onLabelClick: (id) => this.focus(id),
       onNow: () => this.jumpToNow(),
       onShare: () => this.shareView(),
@@ -161,6 +153,7 @@ export class App {
     this.probePin = null;
     this.ui.setProbe(null);
     this.earthBlend = this.surfBlend = 0;
+    this.blendFlight = false;
     const view = params.get('view');
     const level = Object.hasOwn(LEVELS, view) ? LEVELS[view] : null;
     const focus = params.get('focus');
@@ -168,14 +161,16 @@ export class App {
     const id = view === 'surface' ? 'earth' : this.solar.bodies.has(focus) ? focus : fallback;
     const rec = this.solar.bodies.get(id);
     const state = readLayers(params);
+    // 新开的地球视角提供地形细节。旧链接和保存的图层组合保持原样。
+    if (!focus && (!view || view === 'solar') && !params.has('dist') && !params.has('off')) state.elevation = true;
     const layer = this.bodyLayer(rec);
     // 旧式 ?focus=moon 自动启用卫星；显式 off 则按保存时的状态还原。
     if (layer && !(params.get('off') || '').split(',').includes(layer)) state[layer] = true;
     for (const [key, on] of Object.entries(state)) this.layers.set(key, on);
     this.selectBody(rec);
-    const overview = level?.focus === 'sun' && id === 'sun';
+    const overview = level?.distance && (id === 'sun' || (id === level.focus && (!focus || params.has('dist') || params.has('fit'))));
     const pose = overview
-      ? this.overviewPose(view)
+      ? this.overviewPose(view, id)
       : portraitPose(rec.body, rec.root.position, innerWidth, innerHeight, this.jd);
     this.cam.target.copy(rec.root.position);
     const { min, max } = this.zoomLimits();
@@ -204,7 +199,7 @@ export class App {
   }
 
   stableView() {
-    return this.camTrace || this.surf.trace || this.earthBlend !== this.surfBlend
+    return this.camTrace || this.cam.distTarget != null || this.surf.trace || this.earthBlend !== this.surfBlend
       ? null : encodeView(this).toString();
   }
 
@@ -368,11 +363,7 @@ export class App {
       // 归一化不同 deltaMode（行/页滚轮），触控板与鼠标滚轮手感一致
       const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * innerHeight : e.deltaY;
       const f = Math.exp(Math.max(-320, Math.min(320, dy)) * 0.0012);
-      if (this.earthBlend > 0.5) {
-        this.zoomGlobe(1 / f, e.clientX, e.clientY);
-      } else {
-        this.zoom(f);
-      }
+      this.zoom(f, e.clientX, e.clientY);
     }, { passive: false });
 
     // 双击：地表模式下以光标为锚点平滑放大；轨道模式下聚焦命中天体，未命中则拉近
@@ -380,7 +371,7 @@ export class App {
       if (!this.isCanvasTarget(e)) return;
       e.preventDefault();
       if (this.earthBlend > 0.5) {
-        this.zoomGlobe(2.4, e.clientX, e.clientY);
+        this.zoom(1 / 2.4, e.clientX, e.clientY);
       } else if (!this.camTrace && this.bodyAt(e.clientX, e.clientY) === this.focusId) {
         this.zoom(0.64);
       } else if (!this.camTrace && !this.pickAt(e.clientX, e.clientY)) {
@@ -444,7 +435,7 @@ export class App {
       } else {
         this.panVel.mode = 'orbit';
         this.rotateOrbit(-dx * 0.005, dy * 0.005);
-        this.cam.distTarget = null;
+        this.cam.distTarget = this.afterZoom = null;
       }
     });
 
@@ -498,13 +489,12 @@ export class App {
       const f = d / pinch.d;
       const dmx = mx - pinch.mx, dmy = my - pinch.my;
       pinch.d = d; pinch.mx = mx; pinch.my = my;
+      if (Math.abs(f - 1) > 0.002) this.zoom(1 / f, mx, my);
       if (this.earthBlend > 0.5) {
-        if (Math.abs(f - 1) > 0.002) this.zoomGlobe(f, mx, my);
         if (Math.abs(dmx) > 0.2) this.surf.heading -= dmx * 0.0045;
         if (Math.abs(dmy) > 0.2) this.surf.tilt = Math.max(0, Math.min(1.2, this.surf.tilt + dmy * 0.0045));
         this.panVel.x = 0; this.panVel.y = 0;
       } else {
-        if (Math.abs(f - 1) > 0.002) this.zoom(1 / f);
         if (Math.hypot(dmx,dmy) > 0.2) this.rotateOrbit(-dmx * 0.004, dmy * 0.004);
       }
     }, { passive: true });
@@ -520,7 +510,7 @@ export class App {
         if (this.ui.immersive) { this.ui.setImmersive(false); e.preventDefault(); return; }
         // 先关闭浮层面板/搜索建议；否则返回上一层
         if (this.ui.closeTopPanel && this.ui.closeTopPanel()) { e.preventDefault(); return; }
-        if (this.earthBlend > 0.5) this.exitSurface(); else this.gotoLevel('solar');
+        if (this.earthBlend > 0.5) this.returnToOrbit(); else this.gotoLevel('solar');
         return;
       }
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || e.target?.isContentEditable) return;
@@ -532,8 +522,8 @@ export class App {
       else if (k === 'f') this.recenter();
       else if (k === 'p' && !e.repeat) this.saveImage();
       else if (k === 'r') { this.resetView(); }
-      else if (k === '+' || k === '=') { if (this.earthBlend > 0.5) this.zoomGlobe(1.25); else this.zoom(0.8); }
-      else if (k === '-') { if (this.earthBlend > 0.5) this.zoomGlobe(0.8); else this.zoom(1.25); }
+      else if (k === '+' || k === '=') this.zoom(0.8);
+      else if (k === '-') this.zoom(1.25);
       else if (k === 't') this.jumpToNow();
       else if (k === 'j') { e.preventDefault(); this.ui.openTimePop && this.ui.openTimePop(); }
       else if (k === 'u') { this.shareView(); }
@@ -575,74 +565,77 @@ export class App {
     const rec = this.solar.bodies.get(this.focusId);
     // 太阳半径 6.96e8 m：下限不能低于日面（含日冕层），否则会进入太阳内部
     const min = rec ? Math.max(rec.body.radius * Math.max(this.focusId === 'sun' ? 1.35 : 1.25, figureExtent(rec.body) * 1.08), 1e4) : 1e6;
-    return { min, max: 1.2e14 };
+    return { min, max: MAX_DISTANCE };
   }
 
-  zoom(f) {
-    this.fitView = null;
-    this.camTrace = null;
-    this._pendingCity = null;
-    const { min, max } = this.zoomLimits();
-    const base = this.cam.distTarget != null ? this.cam.distTarget : this.cam.distance;
-    this.cam.distTarget = Math.max(min, Math.min(max, base * f));
-    if (this.cam.fromEarth && this.cam.distTarget > 2e8) this.cam.fromEarth = false;
-    // 焦点天体在地球附近时，平滑缩放过程中越界在 updateZoomInertia 中进入近地视图
-    if (this.focusId === 'earth' && this.earthBlend < 0.5 && this.cam.distTarget < ENTER_DIST && this.cam.distance < ENTER_DIST) {
-      this.enterSurface();
-    }
+  // 地球从全景到地表共享同一把尺，其他天体保留各自的安全近限。
+  zoomMeters() {
+    if (this.focusId !== 'earth') return this.cam.distance;
+    return this.earthBlend ? surfaceHeight(this.surf.zoom) : this.cam.distance - SURFACE_RADIUS;
   }
 
-  /** 轨道相机缩放惯性：对数距离空间指数趋近目标 */
+  zoom(factor, px, py) {
+    this.zoomTo((this.cam.distTarget ?? this.zoomMeters()) * factor, px, py);
+  }
+
+  zoomTo(metres, px = null, py = null) {
+    if (!Number.isFinite(metres)) return;
+    const earth = this.focusId === 'earth';
+    const min = earth ? MIN_HEIGHT : this.zoomLimits().min;
+    const max = earth ? MAX_DISTANCE - SURFACE_RADIUS : MAX_DISTANCE;
+    const target = Math.max(min, Math.min(max, metres));
+    this.fitView = this.camTrace = this._pendingCity = this.surf.trace = null;
+    this.panVel.x = this.panVel.y = 0;
+    this.cam.distTarget = target;
+    this.afterZoom = null;
+    if (this.cam.fromEarth && target > 2e8) this.cam.fromEarth = false;
+    this.surf.anchorX = this.earthBlend ? px : null;
+    this.surf.anchorY = this.earthBlend ? py : null;
+  }
+
   updateZoomInertia(dt) {
-    if (this.earthBlend > 0.5 || this.cam.distTarget == null) return;
-    const cur = this.cam.distance, tgt = this.cam.distTarget;
-    const a = 1 - Math.exp(-dt * 13);
-    const nd = Math.exp(Math.log(cur) + (Math.log(tgt) - Math.log(cur)) * a);
-    if (Math.abs(nd - tgt) / Math.max(1, tgt) < 0.0015) {
-      this.cam.distance = tgt;
-      this.cam.distTarget = null;
-    } else this.cam.distance = nd;
-    if (this.focusId === 'earth' && this.earthBlend < 0.5 && this.cam.distance < ENTER_DIST) this.enterSurface();
-  }
-
-  /** 近地球面缩放（平滑 + 光标锚定）：k 为倍率，px/py 为屏幕锚点 */
-  zoomGlobe(k, px = null, py = null) {
+    const target = this.cam.distTarget;
+    if (target == null) return;
+    const current = this.zoomMeters();
+    const next = advanceZoom(current, target, dt);
     const c = this.surf;
-    const base = c.zoomTarget != null ? c.zoomTarget : c.zoom;
-    const target = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, base * k));
-    if (Math.abs(target - base) < 1e-6) return;
-    c.zoomTarget = target;
-    if (px != null && py != null) { c.anchorX = px; c.anchorY = py; }
-    else { c.anchorX = innerWidth / 2; c.anchorY = innerHeight / 2; }
-    c.trace = null;
-  }
-
-  /** 每帧推进近地缩放惯性；应用光标锚定 */
-  updateSurfZoom(dt) {
-    const c = this.surf;
-    if (this.earthBlend < 0.5 || c.zoomTarget == null) return;
-    const z0 = c.zoom, zt = c.zoomTarget;
-    const a = 1 - Math.exp(-dt * 13);
-    let z1 = Math.exp(Math.log(z0) + (Math.log(zt) - Math.log(z0)) * a);
-    if (Math.abs(z1 - zt) / zt < 0.0015) { z1 = zt; c.zoomTarget = null; }
-    this.applyGlobeZoomRatio(z1 / z0, c.anchorX, c.anchorY);
-    if (c.zoom <= EXIT_ZOOM && this.earthBlend > 0.5) this.exitSurface();
-  }
-
-  /** 将当前 surf.zoom 乘以 ratio，并按光标锚点在屏幕中心的切平面上补偿位移 */
-  applyGlobeZoomRatio(ratio, px = null, py = null) {
-    const c = this.surf;
-    const z0 = c.zoom;
-    const z1 = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z0 * ratio));
-    if (z1 === z0) return;
-    if (px != null && py != null) {
-      const alt0 = Math.max(30, GLOBE_K / z0 - SHELL);
-      const scale = 1 - z0 / z1;
-      this.shiftGround((innerWidth / 2 - px)*scale, (innerHeight / 2 - py)*scale, alt0);
+    if (this.focusId !== 'earth') {
+      this.cam.distance = next;
+    } else if (this.earthBlend) {
+      // 斜视放远时逐步回正，在进入轨道前对齐，不在交界处突然翻转北向。
+      if (next > current) {
+        const remaining = h => Math.min(1, Math.max(0, Math.log(EXIT_HEIGHT / h) / Math.log(8)));
+        const ratio = remaining(next) / (remaining(current) || 1);
+        c.tilt *= ratio;
+        c.heading = wrapAngle(c.heading) * ratio;
+      }
+      if (next >= EXIT_HEIGHT && next > current) {
+        this.exitSurface(next);
+      } else {
+        this.setSurfaceHeight(current, next);
+      }
+    } else {
+      this.cam.distance = next + SURFACE_RADIUS;
+      if (next <= ENTER_HEIGHT && next < current) this.enterSurface();
     }
-    c.zoom = z1;
-    c.trace = null;
-    this.clampSurf();
+    // 进出地表会取消旧飞行，剩余的滚轮或捏合路程仍属于本次缩放。
+    this.cam.distTarget = next === target ? null : target;
+    if (this.cam.distTarget == null && this.afterZoom) {
+      const follow = this.afterZoom;
+      this.afterZoom = null;
+      follow();
+    }
+  }
+
+  setSurfaceHeight(current, next) {
+    const c = this.surf;
+    if (c.anchorX != null && c.anchorY != null) {
+      // 在屏幕中心的切平面上补偿锚点，比例取到网格的高度，扣除 20 m 球壳。
+      const scale = 1 - next / current;
+      this.shiftGround((innerWidth / 2 - c.anchorX) * scale, (innerHeight / 2 - c.anchorY) * scale, current);
+      this.clampSurf();
+    }
+    c.zoom = surfaceZoom(next);
   }
 
   clampSurf() {
@@ -654,8 +647,8 @@ export class App {
   /** 近地球面平移：按屏幕像素换算到当地地面米数（球面切向） */
   panGlobe(dx, dy) {
     const c = this.surf;
-    c.zoomTarget = null;
-    const alt = Math.max(30, GLOBE_K / c.zoom - SHELL);
+    this.cam.distTarget = this.afterZoom = null;
+    const alt = surfaceHeight(c.zoom);
     this.shiftGround(dx, dy, alt);
     this.clampSurf();
     c.trace = null;
@@ -665,7 +658,7 @@ export class App {
   shiftGround(dx, dy, alt) {
     const c = this.surf;
     const ct = Math.cos(c.tilt);
-    const mpp = 2 * alt * Math.tan(24 * DEG) / (innerHeight * ct);
+    const mpp = 2 * alt * Math.tan(HALF_FOV) / (innerHeight * ct);
     const dxm = -dx * mpp, dym = dy * mpp / ct;
     const ca = Math.cos(c.heading), sa = Math.sin(c.heading);
     const metersPerDeg = DEG * (EARTH_R + SHELL);
@@ -681,7 +674,7 @@ export class App {
     while (d > 180) d -= 360;
     while (d < -180) d += 360;
     const z0 = c.zoom;
-    c.zoomTarget = null;
+    this.cam.distTarget = this.afterZoom = null;
     const l0 = Math.log(z0), l1 = Math.log(zoom);
     // 从最小缩放（已是最远全景）放大时不再先拉远，避免中途跌出 ZOOM_MIN；其余大跨度放大带拉远弧线
     const arc = (l1 > l0 && l0 > Math.log(3.0)) ? -Math.min(1.7, Math.abs(l1 - l0) * 0.34 + 0.16) : 0;
@@ -767,8 +760,7 @@ export class App {
     const lat = Math.asin(Math.max(-1, Math.min(1, wd.y))) / DEG;
     let lon = Math.atan2(-wd.z, wd.x) / DEG;
     lon = ((lon + 540) % 360) - 180;
-    const alt = Math.max(9e5, this.cam.distance - EARTH_R);
-    const zoom = Math.max(ZOOM_MIN + 0.2, Math.min(ZOOM_MAX, GLOBE_K / alt));
+    const zoom = THREE.MathUtils.clamp(surfaceZoom(this.cam.distance - SURFACE_RADIUS), ZOOM_MIN, ZOOM_MAX);
     return { lon, lat: Math.max(-85, Math.min(85, lat)), zoom };
   }
 
@@ -777,14 +769,12 @@ export class App {
     const wasOrbit = this.earthBlend < 0.5;
     this.earthBlend = 1;
     this.focusId = 'earth';
-    this.cam.distTarget = null;
-    this.panVel.x = 0; this.panVel.y = 0;
+    this.blendFlight = zoom != null;
     const nad = this.orbitNadir();
     if (lon == null || lat == null) { lon = nad.lon; lat = nad.lat; }
     lat = Math.max(-85, Math.min(85, lat));
     if (zoom === null) zoom = nad.zoom;
     this.surf.tilt = 0; this.surf.heading = 0;
-    this.surf.zoomTarget = null; this.surf.anchorX = null; this.surf.anchorY = null;
     if (wasOrbit) {
       // 从轨道视角进入：先把近地相机放到当前星下点，再飞向目标（保持球体且视觉连续）
       this.surf.lon = nad.lon; this.surf.lat = nad.lat; this.surf.zoom = nad.zoom; this.surf.trace = null;
@@ -797,26 +787,26 @@ export class App {
     this.probePin = null; this.probe = null; this.ui.setProbe(null);
   }
 
-  exitSurface() {
-    this.cancelMotion();
+  // 离开地表时先沿原路径拉远，再交给跨天体飞行。用户的新输入可以随时接管。
+  returnToOrbit(follow) {
+    const earth = this.solar.bodies.get('earth');
+    const home = portraitPose(earth.body, earth.root.position, innerWidth, innerHeight);
+    this.zoomTo(home.distance - SURFACE_RADIUS);
+    this.afterZoom = follow ?? (() => { this.fitView = 'body'; });
+  }
+
+  exitSurface(height) {
+    this.blendFlight = false;
     this.earthBlend = 0;
     const earthPos = this.solar.getWorldPosition('earth', this._tmpPos);
     const c = this.surf;
-    const alt = Math.max(9.6e6, GLOBE_K / Math.max(ZOOM_MIN, c.zoom));
     // 轨道相机对准当前星下点，进出无缝衔接（地固经纬度经完整地球定向转到世界方向）
     const wd = dirEarth(c.lon, c.lat, this._nadTmp).applyQuaternion(earthQuat(this.jd));
     this.cam.target.copy(earthPos);
-    const home = portraitPose(BODY_BY_ID.earth, earthPos, innerWidth, innerHeight);
-    this.cam.distance = Math.max(home.distance, EARTH_R + alt);
-    this.fitView = 'body';
+    this.cam.distance = SURFACE_RADIUS + height;
     this.cam.yaw = Math.atan2(wd.x, wd.z);
     this.cam.pitch = Math.max(-1.45, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, wd.y)))));
-    this.camTrace = null;
-    this.cam.distTarget = null;
-    this.focusId = 'earth';
-    this.surf.tilt = 0; this.surf.heading = 0; this.surf.trace = null;
-    this.surf.zoomTarget = null; this.surf.anchorX = null; this.surf.anchorY = null;
-    this.panVel.x = 0; this.panVel.y = 0;
+    this.surf.tilt = this.surf.heading = 0;
     this.probePin = null; this.probe = null; this.ui.setProbe(null);
     this._pendingCity = null;
     this.ui.setActiveLevel('earth');
@@ -892,8 +882,8 @@ export class App {
   cancelMotion() {
     this.cam.fromEarth = false;
     this.panVel.x = this.panVel.y = 0;
-    this.camTrace = this.cam.distTarget = this._pendingCity = null;
-    this.surf.trace = this.surf.zoomTarget = null;
+    this.camTrace = this.cam.distTarget = this.afterZoom = this._pendingCity = null;
+    this.surf.trace = null;
     this.surf.anchorX = this.surf.anchorY = null;
     this.fitView = null;
   }
@@ -910,7 +900,7 @@ export class App {
   focus(id) {
     const rec = this.solar.bodies.get(id);
     if (!rec) return;
-    if (this.earthBlend > 0.5) this.exitSurface();
+    if (this.earthBlend > 0.5) return this.returnToOrbit(() => this.focus(id));
     this.cancelMotion();
     const layer = this.bodyLayer(rec);
     if (layer) this.layers.set(layer, true);
@@ -920,8 +910,14 @@ export class App {
     this.flyToCam(rec.root.position, pose, 1.45, id);
   }
 
-  overviewPose(key) {
-    return { distance: LEVELS[key].distance * this.frame.overviewScale, yaw: 0.55, pitch: 0.36 };
+  overviewPose(key, id = this.focusId) {
+    const distance = LEVELS[key].distance * this.frame.overviewScale;
+    if (id === 'earth') {
+      const earth = this.solar.bodies.get('earth');
+      const { yaw, pitch } = portraitPose(earth.body, earth.root.position, innerWidth, innerHeight, this.jd);
+      return { distance, yaw, pitch };
+    }
+    return { distance, yaw: 0.55, pitch: 0.36 };
   }
 
   gotoLevel(key) {
@@ -940,12 +936,14 @@ export class App {
     }
     if (key === 'earth') { this.focus('earth'); return; }
     if (!Object.hasOwn(LEVELS, key)) return;
-    if (this.earthBlend > 0.5) this.exitSurface();
+    if (this.earthBlend > 0.5) return this.returnToOrbit(() => this.gotoLevel(key));
     this.cancelMotion();
-    const rec = this.solar.bodies.get('sun');
+    const id = LEVELS[key].focus;
+    if (id === 'earth') this.layers.set('planets', true);
+    const rec = this.solar.bodies.get(id);
     this.selectBody(rec);
     this.fitView = key;
-    this.flyToCam(rec.root.position, this.overviewPose(key), 1.45, 'sun');
+    this.flyToCam(rec.root.position, this.overviewPose(key), 1.45, id);
   }
 
   flyToSurface(destination) {
@@ -998,7 +996,7 @@ export class App {
   shouldRender(now) {
     const moving = this.playing || this.pointer.down || this.keys.size ||
       this.camTrace || this.cam.distTarget != null || this.panVel.x || this.panVel.y ||
-      this.surfBlend !== this.earthBlend || this.surf.trace || this.surf.zoomTarget != null ||
+      this.surfBlend !== this.earthBlend || this.surf.trace ||
       (this.surfBlend && this.detail.busyState);
     if (moving) this._lastMotion = now;
     if (now - this._lastMotion < 360) {
@@ -1086,10 +1084,7 @@ export class App {
     }
     // 相机按帧推进，避免纹理首次上传或后台切回时跳过整段降落。仿真时钟仍按实际时间走。
     this.updateSurfBlend(dt);
-    if (this.earthBlend > 0.5) {
-      this.updateSurfZoom(dt);
-      this.updateSurfTrace(dt);
-    }
+    if (this.earthBlend > 0.5) this.updateSurfTrace(dt);
     if (this.earthBlend < 0.5 && !this.camTrace) {
       this.cam.target.copy(this.solar.bodies.get(this.focusId).root.position);
     }
@@ -1109,14 +1104,14 @@ export class App {
     const visible = this.detail.mesh.material.uniforms.uFade.value > 0;
     if (this.earthBlend || visible) {
       const target = this.surfBlend < 1 && this.surf.trace ? this.surf.trace.to : this.surf;
-      const alt = Math.max(30, GLOBE_K / target.zoom - SHELL);
+      const alt = surfaceHeight(target.zoom);
       this.detail.update({
         lon: wrapLongitude(target.lon), lat: target.lat, alt, visible,
         tilt: this.surf.tilt, heading: this.surf.heading,
         aspect: innerWidth / innerHeight, w: innerWidth, h: innerHeight,
         jd: this.jd, q: earthQuat(this.jd),
         earthPos: this.solar.getWorldPosition('earth', this._earthPos),
-        busy: this.pointer.down || !!this.surf.trace || !!this.camTrace || this.surf.zoomTarget != null ||
+        busy: this.pointer.down || !!this.surf.trace || !!this.camTrace || this.cam.distTarget != null ||
               (this.surfBlend > 0.002 && this.surfBlend < 0.998)
       });
     } else if (this.detail.group.visible) {
@@ -1142,7 +1137,7 @@ export class App {
       this.surf.tilt = Math.max(0, Math.min(1.2, this.surf.tilt + dy * 0.004));
     } else if (v.mode === 'orbit' && this.earthBlend < 0.5) {
       this.rotateOrbit(-dx * 0.005, dy * 0.005);
-      this.cam.distTarget = null;
+      this.cam.distTarget = this.afterZoom = null;
     } else {
       v.x = 0; v.y = 0; return;
     }
@@ -1243,7 +1238,7 @@ export class App {
   globePose() {
     const earthPos = this.solar.getWorldPosition('earth', this._earthPos);
     const frame = earthFrame(this.surf.lon, this.surf.lat, earthQuat(this.jd), this._frame);
-    const alt = Math.max(30, GLOBE_K / this.surf.zoom - SHELL);
+    const alt = surfaceHeight(this.surf.zoom);
     const tilt = this.surf.tilt, heading = this.surf.heading;
     const ct = Math.cos(tilt), st = Math.sin(tilt);
     // 相机所在的地面方位（heading=0：相机位于目标正南，朝北看）
@@ -1305,19 +1300,24 @@ export class App {
 
   updateCamera() {
     const b = this.surfBlend;
-    if (b >= 0.999) this.updateGlobeCamera();
-    else if (b <= 0.001) this.updateOrbitCamera();
-    else this.updateBlendCamera(b);
+    const pose = this.blendFlight ? b : this.earthBlend;
+    if (pose >= 0.999) this.updateGlobeCamera();
+    else if (pose <= 0.001) this.updateOrbitCamera();
+    else this.updateBlendCamera(pose);
     // 镜头抵达地表相机后再叠加地图，避免途中露出局部纹理的矩形边缘。
-    this.applyEarthFade(THREE.MathUtils.smoothstep(b, 0.7, 1));
+    const fade = THREE.MathUtils.smoothstep(b, 0.7, 1);
+    // 快速反向滚动时按实际视距收回网格，避免已超出窗口仍遮住底球。
+    const extent = this.earthBlend || this.blendFlight ? 1 :
+      1 - THREE.MathUtils.smoothstep(this.cam.distance - SURFACE_RADIUS, EXIT_HEIGHT, 2 * EXIT_HEIGHT);
+    this.applyEarthFade(fade * extent);
 
     // 保持镜头光轴指向天体，通过偏轴投影为两侧简介、导航或窄屏的上下控件留白。
     // 全景按视野大小逐渐留出导航区，地表恢复居中投影。
     const c = this.solar.camera;
     const w = innerWidth, h = innerHeight;
     const ratio = this.cam.distance / BODY_BY_ID[this.focusId].radius;
-    const framing = (1 - b) * (1 - THREE.MathUtils.smoothstep(ratio, 10, 45))
-                  * THREE.MathUtils.smoothstep(ratio, 1.45, 3.2);
+    const framing = (this.earthBlend ? 0 : 1 - b) * (1 - THREE.MathUtils.smoothstep(ratio, 10, 45))
+                  * THREE.MathUtils.smoothstep(ratio, this.focusId === 'earth' ? 2.55 : 1.45, 3.2);
     const side = this.layers.get('uiInfo') && !this.ui.infoClosed;
     const wide = (1 - b) * THREE.MathUtils.smoothstep(this.cam.distance, 1e10, 1e11);
     const dx = this.ui.immersive || !side ? 0 : (framing + 0.4*wide) * this.frame.dx;
@@ -1353,7 +1353,8 @@ export class App {
 
   updateHUD() {
     const d = this.cam.distance;
-    const fov = 2 * d * Math.tan(24 * DEG) * innerWidth / innerHeight;
+    const fov = 2 * d * Math.tan(HALF_FOV) * innerWidth / innerHeight;
+    const span = viewSpan(this.zoomMeters() / (this.earthBlend ? Math.cos(this.surf.tilt) : 1), innerWidth, innerHeight);
     const surface = this.surfBlend > 0.5;
 
     const levelKey = surface ? 'surface' :
@@ -1366,12 +1367,10 @@ export class App {
     else levelName = this.solar.bodies.get(this.focusId)?.isMoon ? '卫星近景' : this.focusId === 'sun' ? '恒星近景' : '天体近景';
 
     let geo = '', solar = '';
-    let mppSurf = 0;
     if (surface) {
       const c = this.surf;
-      const alt = Math.max(30, GLOBE_K / c.zoom - SHELL);
-      const mpp = 2 * alt * Math.tan(24 * DEG) / (innerHeight * Math.cos(c.tilt));
-      mppSurf = mpp;
+      const alt = surfaceHeight(c.zoom);
+      const mpp = 2 * alt * Math.tan(HALF_FOV) / (innerHeight * Math.cos(c.tilt));
       this.ui.setMapScale(mpp, c.heading);
       const lonNorm = wrapLongitude(c.lon);
       const mppTxt = mpp >= 1000 ? `${(mpp / 1000).toFixed(mpp >= 10000 ? 0 : 1)} km/px` : `${mpp.toFixed(mpp >= 10 ? 0 : 1)} m/px`;
@@ -1394,7 +1393,7 @@ export class App {
     const body = BODY_BY_ID[this.focusId];
     this.ui.setHUD({
       level: levelName,
-      fov: surface && mppSurf ? fmtDistance(innerWidth * mppSurf) : fmtDistance(fov),
+      fov: fmtDistance(span),
       target: body ? body.name : this.focusId,
       // 盘面超出默认取景范围时只给界面边缘加深底色，不影响场景、照片和分享参数。
       closeUp: !surface && !!body && 2 * body.radius * innerWidth > fov * portraitDiameter(body, this.frame),
@@ -1487,7 +1486,7 @@ export class App {
       const radius = focused.body.radius;
       if (!this.camTrace && this.cam.distance < radius * 28) {
         if (isFocus) continue;
-        const limb = radius / Math.sqrt(this.cam.distance ** 2 - radius ** 2) / Math.tan(24 * DEG);
+        const limb = radius / Math.sqrt(this.cam.distance ** 2 - radius ** 2) / Math.tan(HALF_FOV);
         const ox = cam.view?.enabled ? 2 * cam.view.offsetX / innerWidth : 0;
         const oy = cam.view?.enabled ? 2 * cam.view.offsetY / innerHeight : 0;
         if (Math.hypot((v.x + ox) * cam.aspect, v.y - oy) <= limb && -camSpace.z > this.cam.distance) continue;

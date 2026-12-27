@@ -8,12 +8,11 @@ import * as THREE from 'three';
 import { EarthMap } from './EarthMap.js';
 import { DETAIL_VERT, DETAIL_FRAG } from '../shaders/earth.glsl.js';
 
-export const EARTH_R = 6371000;
-export const SHELL = 20;                    // 细节球壳相对海平面的抬升（米）
-const FOV_HALF = 24 * Math.PI / 180;        // 相机半视场角（48° FOV）
+import { EARTH_RADIUS as EARTH_R, SURFACE_SHELL as SHELL, HALF_FOV as FOV_HALF, DEG } from '../data/constants.js';
+export { EARTH_R, SHELL };
+
 const MAX_TEX = 2048;
 const WIN_MARGIN = 1.35;                    // 窗口半宽 = 视口足迹半宽 × 余量（平移缓冲）
-const DEG = Math.PI / 180;
 
 /** 地理经纬度 -> 地球固连（未自转）单位方向；与 Three.js SphereGeometry 的 UV 约定一致 */
 export function dirEarth(lonDeg, latDeg, out = new THREE.Vector3()) {

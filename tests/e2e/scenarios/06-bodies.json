@@ -4,7 +4,7 @@
   "width": 1280,
   "height": 800,
   "steps": [
-    {"type":"check","label":"保留太阳系全景链接","expr":"__solarApp.focusId==='sun' && __solarApp.cam.distance>1e12","expect":true},
+    {"type":"check","label":"全景链接以地球为缩放目标","expr":"__solarApp.focusId==='earth' && __solarApp.cam.distance===2.2e13","expect":true},
     {"type":"shot","path":"overview.png"},
     {"type":"click","selector":"[data-body=\"jupiter\"]"},
     {"type":"settle"},

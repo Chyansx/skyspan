@@ -112,7 +112,7 @@ export async function runScenario(scenario, { port = 9222, base = 'http://127.0.
   const settle = () => until(() => evaluate(`(() => {
     const a = window.__solarApp;
     if (!a || window.__leaving || !document.querySelector('#boot.done')) return false;
-    if (a.camTrace || a.cam.distTarget != null || a.surf.trace || a.surf.zoomTarget != null ||
+    if (a.camTrace || a.cam.distTarget != null || a.surf.trace ||
         a.earthBlend !== a.surfBlend || a._pendingCity) return false;
     if (a.surfBlend && (a.detail._dirty || a.detail.busyState ||
         (a.earth.patchEnabled && a.earth._elevMeta?.q !== 1))) return false;
@@ -216,7 +216,12 @@ export async function runScenario(scenario, { port = 9222, base = 'http://127.0.
           await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: st.x ?? mouse.x, y: st.y ?? mouse.y, button: st.button || 'left', buttons: mouse.buttons, clickCount: st.clickCount || 1, modifiers: st.mods || 0 });
         } else if (st.type === 'wheel') {
           // 若未给 x/y，则落在视口中心（画布上）
-          await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: st.x ?? Math.round(W / 2), y: st.y ?? Math.round(H / 2), deltaX: st.dx || 0, deltaY: st.dy || 0, modifiers: st.mods || 0 });
+          for (let i = 0; i < (st.repeat ?? 1); i++) {
+            await send('Input.dispatchMouseEvent', {
+              type: 'mouseWheel', x: st.x ?? Math.round(W / 2), y: st.y ?? Math.round(H / 2),
+              deltaX: st.dx || 0, deltaY: st.dy || 0, modifiers: st.mods || 0
+            });
+          }
         } else if (st.type === 'touch' || st.type === 'tap') {
           const frames = st.type === 'tap' ? [[st.selector ? await point(st.selector) : {x:st.x,y:st.y}]] : st.frames;
           for (const [i,frame] of frames.entries()) {

@@ -1,7 +1,9 @@
 // 相机取景、时间范围与分享参数。书签和深链复用同一份场景描述。
-import { DEG, J2000 } from '../data/constants.js';
+import { Vector3 } from 'three';
+import { DEG, HALF_FOV, J2000, OBLIQUITY } from '../data/constants.js';
 import { dateFromJD, julianDate, subsolarPoint, rotationAngle } from './astro.js';
-import { hasElevGrid, realElevation } from './terrain.js';
+import { earthQuat } from './orientation.js';
+import { hasElevGrid, realElevation, localRelief } from './terrain.js';
 import { LAYERS } from '../data/layers.js';
 import { BODY_BY_ID } from '../data/bodies.js';
 import { figureExtent } from '../data/figures.js';
@@ -31,7 +33,7 @@ export function portraitLayout(w, h) {
   const bottom = side ? (h <= 740 ? 80 : 98) : landscape ? 118 : short ? 178 : 225;
   return {
     // 竖屏下按较短的水平视场容纳主要轨道。
-    overviewScale: Math.max(1, 0.9 * h / w),
+    overviewScale: Math.max(1, h / w),
     dx: side ? Math.min(132, w * 0.05) : 0,
     dy: (top - bottom) / 2,
     width: w * (side ? 0.54 : landscape ? 0.51 : 0.9),
@@ -44,29 +46,50 @@ export function overviewLevel(distance, scale = 1) {
   return d >= 13.2 ? 'solar' : d >= 12 ? 'outer' : d >= 10.5 ? 'inner' : null;
 }
 
-// 只在初次取景或主动归位时比较晨昏两侧。以高程格网粗估向阳面陆地比例，
-// 给画面中央较大的权重；转动时间轴时相机保持原方向，避免突然跳到另一侧。
-function earthOffset({ x, y, z }, jd, pitch) {
-  const sun = subsolarPoint({ x: -x, y: -y, z: -z }, jd);
-  const noon = sun.lat * DEG;
-  let best = -Infinity, offset = 48;
-  for (const angle of [48, -48, 40, -40, 57, -57]) {
+// 只在初次取景和主动归位时挑选视线。固定的地理采样点不会随钟表漂移，
+// 先按实际相位角、黄道面倾角和中心起伏选候选，再比较整幅画面的海陆比例。
+function earthPose(position, jd) {
+  const sun = new Vector3().copy(position).normalize().negate();
+  const noon = subsolarPoint(sun, jd);
+  const q = earthQuat(jd);
+  const eye = new Vector3();
+  const choices = [];
+  // 采样点落在 0.1° 高程格心上，步距为 60 个格网。
+  for (let lat = -47.85; lat <= 55; lat += 6) {
+    const c = Math.cos(lat * DEG), s = Math.sin(lat * DEG);
+    for (let lon = -178.15; lon < 180; lon += 6) {
+      eye.set(c * Math.cos(lon * DEG), s, -c * Math.sin(lon * DEG)).applyQuaternion(q);
+      const angle = Math.acos(eye.dot(sun)) / DEG;
+      if (angle < 32 || angle > 68) continue;
+      // 由赤道坐标投到黄道北极。避开远处各条轨道恰好重叠成一条线的视角。
+      const tilt = Math.abs(eye.y * Math.cos(OBLIQUITY) + eye.z * Math.sin(OBLIQUITY));
+      if (tilt < 0.28) continue;
+      const height = realElevation(lon, lat);
+      if (height < 100 || height > 4800) continue;
+      const relief = Math.min(1, localRelief(lon, lat) / 850);
+      const score = 0.28 * relief - Math.abs(angle - 51) / 70 - Math.abs(tilt - 0.64) * 0.6
+        - Math.abs(lat - 16) / 420;
+      choices.push({ lat, lon, yaw: Math.atan2(eye.x, eye.z), pitch: Math.asin(eye.y), score });
+    }
+  }
+  let best, bestScore = -Infinity;
+  for (const p of choices.sort((a,b) => b.score - a.score).slice(0, 16)) {
     let total = 0, land = 0;
-    for (let lat = -60; lat <= 78; lat += 6) {
+    for (let lat = -72; lat <= 78; lat += 6) {
       const s = Math.sin(lat * DEG), c = Math.cos(lat * DEG);
       for (let dl = -72; dl <= 72; dl += 6) {
-        const mu = s * Math.sin(pitch) + c * Math.cos(pitch) * Math.cos(dl * DEG);
-        const light = s * Math.sin(noon) + c * Math.cos(noon) * Math.cos((angle + dl) * DEG);
+        const mu = s * Math.sin(p.lat * DEG) + c * Math.cos(p.lat * DEG) * Math.cos(dl * DEG);
+        const light = s * Math.sin(noon.lat * DEG) + c * Math.cos(noon.lat * DEG) * Math.cos((p.lon + dl - noon.lon) * DEG);
         if (mu < 0.3 || light <= 0) continue;
         const weight = c * (mu - 0.3) ** 2 * Math.sqrt(light);
         total += weight;
-        if (realElevation(wrapLongitude(sun.lon + angle + dl), lat) > 0) land += weight;
+        if (realElevation(wrapLongitude(p.lon + dl), lat) > 0) land += weight;
       }
     }
-    const score = -Math.abs(land / total - 0.42) - Math.abs(Math.abs(angle) - 48) * 0.003;
-    if (score > best) { best = score; offset = angle; }
+    const score = p.score - Math.abs(land / total - 0.42);
+    if (score > bestScore) { bestScore = score; best = p; }
   }
-  return offset * DEG;
+  return best;
 }
 
 // 按环与不规则外形为球体本身预留的屏幕直径，取景与界面避让共用。
@@ -86,8 +109,8 @@ export function portraitPose(body, position, width, height, jd) {
   let pitch = 0.18 + sunPitch * 0.3;
   const frame = portraitLayout(width, height);
   if (body.id === 'earth' && Number.isFinite(jd) && hasElevGrid()) {
-    pitch = 0.268 + sunPitch * 0.38;
-    yaw = sunYaw + earthOffset(position, jd, pitch);
+    const pose = earthPose(position, jd);
+    if (pose) ({ yaw, pitch } = pose);
   }
   if (body.id === 'sun') { yaw = 0.55; pitch = 0.19; }
   if (body.id === 'saturn') pitch = sunPitch < -0.15 ? -0.44 : 0.46;
@@ -99,7 +122,7 @@ export function portraitPose(body, position, width, height, jd) {
     if (Math.abs(Math.sin(other-spin)) < Math.abs(Math.sin(yaw-spin))) yaw = other;
   }
   const fill = portraitDiameter(body, frame) / height;
-  const distance = body.radius * Math.hypot(1, 1 / (fill * Math.tan(24 * DEG)));
+  const distance = body.radius * Math.hypot(1, 1 / (fill * Math.tan(HALF_FOV)));
   return { yaw: wrapAngle(yaw), pitch, distance };
 }
 
