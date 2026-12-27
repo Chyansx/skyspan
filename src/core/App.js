@@ -1311,7 +1311,7 @@ export class App {
     // 镜头抵达地表相机后再叠加地图，避免途中露出局部纹理的矩形边缘。
     this.applyEarthFade(THREE.MathUtils.smoothstep(b, 0.7, 1));
 
-    // 保持镜头光轴指向天体，通过偏轴投影为左侧简介和下方导航留白。
+    // 保持镜头光轴指向天体，通过偏轴投影为两侧简介、导航或窄屏的上下控件留白。
     // 全景按视野大小逐渐留出导航区，地表恢复居中投影。
     const c = this.solar.camera;
     const w = innerWidth, h = innerHeight;

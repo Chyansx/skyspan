@@ -6,7 +6,7 @@ import { dateFromJD } from '../core/astro.js';
 import { MIN_JD, MAX_JD, readSharedView } from '../core/viewState.js';
 import { LAYERS, LAYER_GROUPS } from '../data/layers.js';
 
-import { ICONS } from './icons.js';
+import { BODY_SIGNS, ICONS } from './icons.js';
 import { shell } from './shell.js';
 import { TYPE_LABEL, escapeText as esc, bodyLinks, observationLinks, selectExploreTab } from './explore.js';
 import { ViewLibrary } from './library.js';
@@ -68,6 +68,20 @@ function fmtRotation(days) {
   return `${d.toFixed(2)} 天${retro}`;
 }
 
+function categoryOf(body, parentName) {
+  if (body.parent) return parentName + '的卫星';
+  if (body.type !== 'planet') return TYPE_LABEL[body.type];
+  if (body.id === 'jupiter' || body.id === 'saturn') return '气态巨行星';
+  if (body.id === 'uranus' || body.id === 'neptune') return '冰巨行星';
+  return '类地行星';
+}
+
+// 摘要中的数值和单位沿用资料页的换算与精度。
+function metric([label, text]) {
+  const [value, unit] = text.split(' ');
+  return `<div><span>${esc(label)}</span><b>${esc(value)}${unit ? ' <small>' + esc(unit) + '</small>' : ''}</b></div>`;
+}
+
 const HELP_ROWS = [
   ['滚轮', '缩放，地表以光标为中心'],
   ['拖拽', '轨道旋转 / 地表平移'],
@@ -120,7 +134,7 @@ export class UI {
     const smallMap = matchMedia('(max-width: 720px) and (orientation: portrait)');
     const moveScale = () => {
       const scale = el('map-scale');
-      if (smallMap.matches) el('view-tools').prepend(scale);
+      if (smallMap.matches) el('zoom-tools').prepend(scale);
       else el('north-up').after(scale);
       this._scaleMpp = null;
     };
@@ -136,8 +150,8 @@ export class UI {
     this.bindPanels(root);
     this.bindNavigation(root);
     // 只有控件尺寸、显隐或窗口改变时才读取布局。天体与地名共用同一组避让区。
-    const obstacles = ['topbar', 'view-tools', 'timeline', 'body-rail', 'hud',
-      'info-card', 'compact-info', 'surface-tools'].map(el);
+    const obstacles = ['topbar', 'zoom-tools', 'view-tools', 'timeline', 'body-rail', 'hud',
+      'info-card', 'compact-info', 'surface-tools', 'map-scale'].map(el);
     const bounds = new ResizeObserver(() => {
       this.labelBounds = obstacles.map(node => node.getBoundingClientRect()).filter(r => r.width && r.height);
     });
@@ -378,11 +392,24 @@ export class UI {
       full.setAttribute('aria-label', full.title);
     });
     const rail = el('rail-scroll');
+    // 栏位变窄或横竖屏互换后继续显示当前天体，手动浏览时不干预滚动。
+    new ResizeObserver(() => this.centerChoice(false)).observe(rail);
     rail.addEventListener('wheel', e => {
       if (rail.scrollWidth <= rail.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       e.preventDefault();
       rail.scrollLeft += e.deltaY;
     }, {passive: false});
+  }
+
+  centerChoice(animate) {
+    const rail = el('rail-scroll');
+    const selected = rail.querySelector('[aria-pressed="true"]');
+    if (!selected || !rail.clientWidth) return;
+    rail.scrollTo({
+      left: selected.offsetLeft - (rail.clientWidth - selected.offsetWidth) / 2,
+      top: selected.offsetTop - (rail.clientHeight - selected.offsetHeight) / 2,
+      behavior: animate && !REDUCE ? 'smooth' : 'instant'
+    });
   }
 
   async copyText(value, message) {
@@ -598,9 +625,7 @@ export class UI {
       const val = Math.round(Math.max(0, Math.min(1, (jd - MIN_JD) / (MAX_JD - MIN_JD))) * range.max);
       if (val !== +range.value) range.value = val;
     }
-    const range = el('time-range');
-    range.style.setProperty('--progress', (100 * range.value / range.max) + '%');
-    range.setAttribute('aria-valuetext', txt);
+    el('time-range').setAttribute('aria-valuetext', txt);
   }
 
   setPlaying(on) {
@@ -639,6 +664,7 @@ export class UI {
 
   setReverse(on) {
     this.reverse = !!on;
+    el('timeline').classList.toggle('reverse', this.reverse);
     this.updateSpeedLabel();
     const b = el('tl-rev');
     if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -675,7 +701,7 @@ export class UI {
     }
     const frac = Math.max(0, Math.min(1, logFrac));
     const pct = Math.round(frac * 1000) / 10;
-    if (c.pct !== pct) { c.pct = pct; el('scale-thumb').style.top = pct + '%'; }
+    if (c.pct !== pct) { c.pct = pct; el('scale-thumb').style.left = pct + '%'; }
     if (c.surface !== !!surface) {
       c.surface = !!surface;
       el('ui-root').classList.toggle('surface', !!surface);
@@ -735,6 +761,7 @@ export class UI {
     if (!node) return;
     if (id === 'uiInfo') {
       this._uiInfoOn = on;
+      el('ui-root').classList.toggle('off-uiInfo', !on);
       node.style.display = on ? '' : 'none';
       if (on && !this.infoClosed && this._lastInfo) this.setInfo(this._lastInfo.body, this._lastInfo.extra);
       this._syncRestore();
@@ -763,6 +790,7 @@ export class UI {
     const show = this.infoClosed && this._uiInfoOn !== false && !!this._lastInfo;
     el('compact-info').classList.toggle('show', show);
     el('ic-restore').classList.toggle('show', show);
+    el('ic-restore').setAttribute('aria-expanded', String(!this.infoClosed && this._uiInfoOn));
     this.syncPresentation();
   }
 
@@ -783,25 +811,23 @@ export class UI {
     const title = names[view] || body.name;
     this.orbitMap.select(overview || surface ? null : body.id);
     el('ic-name').textContent = title;
-    el('ic-name').classList.toggle('long', title.length > 4);
-    el('ic-en').textContent = ({solar: 'Solar System', inner: 'Inner planets', outer: 'Outer planets'})[view] || body.en;
-    const category = body.parent ? this._lastInfo.extra.parentName + '的卫星' : TYPE_LABEL[body.type];
-    const label = overview ? '光点大小不表示实际直径' : category;
-    el('ic-badge').textContent = label;
+    el('ic-name').classList.toggle('long', title.length > 3);
+    const en = ({solar: 'Solar System', inner: 'Inner planets', outer: 'Outer planets'})[view] || body.en;
+    el('ic-sign').innerHTML = overview ? '' : BODY_SIGNS[body.id] || '';
+    el('ic-en').textContent = en;
+    el('ic-badge').textContent = overview ? '光点大小不表示实际直径' : categoryOf(body, this._lastInfo.extra.parentName);
     const action = surface ? '选择地点' : overview ? '回到地球' : body.id === 'earth' ? '探索地表'
       : body.parent ? '前往母星' : MOONS.some(m => m.parent === body.id) ? '查看卫星' : '太阳系全景';
     const icon = body.id === 'earth' ? ICONS.terrain : ICONS.orbit;
     for (const id of ['primary-action','compact-action']) el(id).innerHTML = icon + action;
-    el('ic-restore').innerHTML = surface ? ICONS.info : `<strong>${esc(title)}</strong>${ICONS.next}`;
+    const subtitle = title.length <= 3 && en.length <= 8 ? `<span lang="en">${esc(en)}</span>` : '';
+    el('ic-restore').innerHTML = surface ? ICONS.info : `<strong>${esc(title)}</strong>${subtitle}${ICONS.next}`;
     el('ic-restore').setAttribute('aria-label', '查看' + title + '详情');
-    const rail = el('rail-scroll');
     for (const btn of el('body-rail').querySelectorAll('.body-choice')) {
       const on = (!overview && btn.dataset.body === body.id) || (btn.id === 'overview' && overview);
       btn.setAttribute('aria-pressed', String(on));
-      if (on && btn.parentElement === rail) {
-        rail.scrollTo({ left: btn.offsetLeft - (rail.clientWidth - btn.offsetWidth)/2, behavior: REDUCE ? 'instant' : 'smooth' });
-      }
     }
+    this.centerChoice(true);
   }
 
   setInfo(body, extra = {}) {
@@ -842,8 +868,7 @@ export class UI {
     el('ic-live').textContent = '';
     const period = body.period ? ['公转周期', fmtPeriod(body.period)] : ['自转周期', fmtRotation(body.rotation)];
     const metrics = [['平均半径', fmtRadius(body.radius)], period];
-    el('ic-key').innerHTML = metrics.map(([k,v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('') +
-      '<div id="ic-distance"><span></span><b></b></div>';
+    el('ic-key').innerHTML = metrics.map(metric).join('');
     const card = el('info-card');
     if (this.infoClosed) {
       card.classList.remove('open');

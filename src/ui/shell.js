@@ -12,8 +12,6 @@ function header() {
   return `<header id="topbar">
     <div id="identity">
       <div id="brand"><span class="logo">${ICONS.logo}</span><h1>SkySpan</h1></div>
-      <button id="explore-btn" class="icon-btn" type="button" aria-expanded="false" aria-controls="explore-panel">
-        天体目录 ${ICONS.down}</button>
     </div>
     <div id="search-wrap">
       <button id="search-toggle" type="button" aria-label="搜索" aria-controls="search" aria-expanded="false">${ICONS.search}</button>
@@ -27,31 +25,33 @@ function header() {
       <div id="suggest" class="glass" role="listbox" aria-label="搜索建议"></div>
     </div>
     <div id="top-right">
+      <button id="explore-btn" class="icon-btn" type="button" aria-expanded="false" aria-controls="explore-panel">
+        天体目录 ${ICONS.down}</button>
       ${button('layer-btn', 'layers', '图层与筛选 (L)', '图层', 'layer-panel')}
       ${button('library-btn', 'bookmark', '我的收藏 (B)', '收藏', 'library')}
       ${button('share-btn', 'share', '复制当前视角 (U)', '分享')}
       ${button('help', 'help', '帮助与离线安装 (?)', '', 'help-panel')}
     </div>
-  </header>
-  <div id="hud">
-    <div class="hud-cell"><span id="h-level">地球</span><span id="h-target">地球</span></div>
-    <div class="hud-cell h-fov"><span>视场</span><span id="h-fov"></span></div>
-    <div id="h-geo-cell" class="hide"><span id="h-geo"><span id="h-loc"></span> <span id="h-sun"></span></span></div>
-    <span id="refine-badge" aria-hidden="true"><i></i>地形细化中</span>
-  </div>`;
+  </header>`;
 }
 
 function info() {
   return `<aside id="info-card" aria-label="当前天体">
-    <button type="button" id="orbit-map" title="查看公转轨道" aria-label="查看公转轨道" hidden>
-      <canvas width="420" height="200" aria-hidden="true"></canvas>
-    </button>
     <div class="ic-title">
-      <h2 id="ic-name"></h2><span id="ic-en" lang="en"></span>
-      <button class="ic-close" id="ic-close" type="button" title="收起资料" aria-label="收起资料">${ICONS.minus}</button>
+      <h2 id="ic-name"></h2>
+      <button class="ic-close" id="ic-close" type="button" title="收起资料" aria-label="收起资料">${ICONS.back}</button>
     </div>
-    <span id="ic-badge"></span>
+    <div class="ic-caption">
+      <span id="ic-sign" aria-hidden="true"></span><span id="ic-en" lang="en"></span><span id="ic-badge"></span>
+    </div>
     <div id="ic-key"></div>
+    <div class="ic-orbit">
+      <button type="button" id="orbit-map" title="查看公转轨道" aria-label="查看公转轨道" hidden>
+        <canvas width="840" height="352" aria-hidden="true"></canvas>
+        <span>查看轨道 ${ICONS.diagonal}</span>
+      </button>
+      <div id="ic-distance"><span></span><b></b></div>
+    </div>
     <nav id="system-scales" aria-label="行星轨道范围">
       <button type="button" data-level="inner">内行星</button>
       <button type="button" data-level="outer">外行星</button>
@@ -59,7 +59,7 @@ function info() {
     </nav>
     <div class="ic-actions">
       <button type="button" id="primary-action"></button>
-      <button type="button" id="details-btn" aria-expanded="false" aria-controls="detail-panel">${ICONS.info}资料</button>
+      <button type="button" id="details-btn" aria-expanded="false" aria-controls="detail-panel">天体资料 ${ICONS.arrow}</button>
     </div>
   </aside>
   <div id="compact-info">
@@ -68,7 +68,7 @@ function info() {
   </div>
   <section class="panel glass" id="detail-panel" role="dialog" aria-label="天体资料" aria-hidden="true">
     <div class="panel-head">
-      <h2><span id="detail-name"></span><em id="detail-en" lang="en"></em></h2>
+      <h2><span id="detail-name"></span><span id="detail-en" lang="en"></span></h2>
       <button class="ic-close" id="detail-close" type="button" data-close aria-label="关闭天体资料">${ICONS.close}</button>
     </div>
     <div class="panel-body">
@@ -88,22 +88,42 @@ function info() {
   </section>
   <div id="surface-tools">
     <button id="exit-surface" type="button">${ICONS.back}<span>返回太空</span></button>
-    <button id="places-btn" type="button">${ICONS.terrain}<span>地表探索</span></button>
+    <button id="places-btn" type="button">${ICONS.terrain}<span>选择地点</span></button>
   </div>`;
 }
 
 function viewTools() {
-  return `<div id="view-tools" role="group" aria-label="视角控制">
-    <div class="tool-set">
+  return `<div id="lens">
+    <div id="hud">
+      <div class="hud-cell h-subject"><span id="h-level">地球</span><span id="h-target">地球</span></div>
+      <div class="hud-cell h-fov"><span>视场</span><span id="h-fov"></span></div>
+      <div id="h-geo-cell" class="hide"><span id="h-geo"><span id="h-loc"></span> <span id="h-sun"></span></span></div>
+      <span id="refine-badge" aria-hidden="true"><i></i>地形细化中</span>
+    </div>
+    <div id="zoom-tools" class="tool-set" role="group" aria-label="缩放">
       ${button('zoom-in','plus','放大 (+)')}
       <div id="scale-progress" aria-hidden="true"><div id="scale-thumb"></div></div>
       ${button('zoom-out','minus','缩小 (−)')}
     </div>
-    <div class="tool-set">
-      ${button('recenter','locate','重新聚焦 (F)')}
-      ${button('capture','camera','保存无界面图片 (P)')}
-      ${button('full-screen','screen','全屏')}
-      ${button('hide-ui','hidden','隐藏界面 (H)')}
+  </div>
+  <div id="view-tools" class="tool-set" role="group" aria-label="视角控制">
+    ${button('recenter','locate','重新聚焦 (F)')}
+    ${button('capture','camera','保存无界面图片 (P)')}
+    ${button('full-screen','screen','全屏')}
+    ${button('hide-ui','hidden','隐藏界面 (H)')}
+  </div>`;
+}
+
+// 每年一格，逢五年加长。刻度与原生 range 的滑块中心共用左右端点。
+function timeScale() {
+  const marks = Array.from({ length: 101 }, (_, i) =>
+    `M${i} ${i % 10 === 0 ? 0 : i % 5 === 0 ? 5 : 10}V15`).join('');
+  const years = Array.from({ length: 11 }, (_, i) => `<span>${2000 + i * 10}</span>`).join('');
+  return `<div class="tl-slider">
+    <input type="range" id="time-range" min="0" max="36525" value="0" step="1" aria-label="日期时间轴（2000 至 2100 年）">
+    <div class="tl-ticks" aria-hidden="true">
+      <svg viewBox="0 0 100 15" preserveAspectRatio="none"><path d="${marks}" vector-effect="non-scaling-stroke"/></svg>
+      <div class="tl-years">${years}</div>
     </div>
   </div>`;
 }
@@ -111,25 +131,21 @@ function viewTools() {
 function timeline() {
   const speeds = [[1,'实时'],[60,'1 分 / 秒'],[3600,'1 时 / 秒'],[86400,'1 天 / 秒'],[2592000,'1 月 / 秒'],[31536000,'1 年 / 秒']];
   return `<footer id="timeline" aria-label="时间控制">
+    <button class="tl-date" id="tl-date-btn" type="button" title="跳转日期时间 (J)" aria-haspopup="dialog" aria-expanded="false" aria-controls="tl-pop">
+      <span id="tl-date"></span>${ICONS.down}
+    </button>
     <div class="tl-nav">
       ${button('day-back','prevDay','前一天')}
-      <button id="tl-play" type="button" title="播放或暂停时间 (空格)" aria-label="播放时间" aria-pressed="false"></button>
+      <button id="tl-play" type="button" title="播放或暂停时间 (空格)" aria-label="播放时间" aria-pressed="false" aria-describedby="tl-speed-label"></button>
+      <span id="tl-speed-label" class="sr-only"></span>
       ${button('day-next','nextDay','后一天')}
-    </div>
-    <button class="tl-date" id="tl-date-btn" type="button" title="跳转日期时间 (J)" aria-haspopup="dialog" aria-expanded="false" aria-controls="tl-pop">
-      <span id="tl-date"></span>
-      <small id="tl-speed-label"></small>
-      ${ICONS.down}
-    </button>
-    <div class="tl-slider">
-      <input type="range" id="time-range" min="0" max="36525" value="0" step="1" aria-label="日期时间轴（2000 至 2100 年）">
-      <div class="tl-ticks" aria-hidden="true"><span>2000</span><span>2025</span><span>2050</span><span>2075</span><span>2100</span></div>
     </div>
     <div class="speed-wrap">
       <select id="speed-select" aria-label="时间流速">${speeds.map(([k,v]) => `<option value="${k}">${v}</option>`).join('')}</select>
       ${ICONS.down}
     </div>
-    <button id="tl-now" type="button" title="跳回当前时刻 (T)">现在</button>
+    ${timeScale()}
+    <button id="tl-now" type="button" title="跳回当前时刻 (T)">${ICONS.now}现在</button>
   </footer>
 
   <section id="tl-pop" class="glass panel" role="dialog" aria-label="时间跳转" aria-hidden="true">
@@ -170,7 +186,7 @@ export function shell(helpRows) {
         </section>
         <div class="gesture-help">
           <h3 class="section-title">触屏操作</h3>
-          <p>拖动旋转，双指捏合缩小、张开放大。左右滑动底部的天体列表，轻点名称切换。</p>
+          <p>拖动旋转，双指捏合缩小、张开放大。滑动天体栏，轻点缩略图切换天体。</p>
           <p>在地表用两指上下滑动改变倾角，轻点地图可查看海拔或水深。点北针回到朝北俯视。</p>
           <p>收到视角链接或分享码后，粘贴到搜索框就能打开。</p>
         </div>

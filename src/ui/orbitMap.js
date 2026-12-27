@@ -13,7 +13,18 @@ function project(x, y, z) {
 export class OrbitMap {
   constructor(button, bodies, go) {
     this.button = button;
-    this.ctx = button.querySelector('canvas').getContext('2d');
+    const canvas = button.querySelector('canvas');
+    this.ctx = canvas.getContext('2d');
+    // 按屏幕实际像素绘制细线，避免缩小固定尺寸画布时轨道断成点。
+    new ResizeObserver(([entry]) => {
+      const width = Math.round(entry.contentRect.width * Math.min(devicePixelRatio, 3));
+      if (!width || width === canvas.width) return;
+      canvas.width = width;
+      canvas.height = Math.round(width * 176 / 420);
+      const last = this.last;
+      this.last = null;
+      if (last != null) this.draw(last);
+    }).observe(canvas);
     this.bodies = bodies;
     button.onclick = () => go(this.level);
   }
@@ -42,8 +53,8 @@ export class OrbitMap {
       }
       return { key, path, position: rec.root.position };
     });
-    this.scale = Math.min(390 / (maxX - minX), 171 / (maxY - minY));
-    this.center = [210 - this.scale*(minX + maxX)/2, 100 - this.scale*(minY + maxY)/2];
+    this.scale = Math.min(388 / (maxX - minX), 146 / (maxY - minY));
+    this.center = [210 - this.scale*(minX + maxX)/2, 88 - this.scale*(minY + maxY)/2];
     this.last = null;
   }
 
@@ -52,14 +63,15 @@ export class OrbitMap {
     this.last = jd;
     const c = this.ctx;
     const sc = this.scale;
-    c.resetTransform();
-    c.clearRect(0,0,420,200);
+    const px = c.canvas.width / 420;
+    c.setTransform(px,0,0,c.canvas.height / 176,0,0);
+    c.clearRect(0,0,420,176);
     c.translate(...this.center);
     c.save();
     c.scale(sc,sc);
     for (const { key, path } of this.paths) {
-      c.lineWidth = (key === this.id ? 2 : 1.55) / sc;
-      c.strokeStyle = key === this.id ? '#d9e1ecbd' : '#b0bdd458';
+      c.lineWidth = (key === this.id ? Math.max(1.9, 1/px) : Math.max(1.5, .8/px)) / sc;
+      c.strokeStyle = key === this.id ? '#d6e4f3cc' : '#b0bdd46b';
       c.stroke(path);
     }
     c.restore();
@@ -70,19 +82,29 @@ export class OrbitMap {
       c.fillStyle = color;
       c.fill();
     };
-    point(0,0,6.5,'#ffd394');
+    let active;
     for (const { key, position: p } of this.paths) {
       const [u,v] = project(p.x,p.y,p.z);
       const x = u*sc, y = v*sc;
-      if (key !== this.id) {
-        point(x,y,3.7,'#969fae');
-        continue;
-      }
-      point(x,y,12,'#0d1118');
-      c.lineWidth = 1.65;
-      c.strokeStyle = '#f3f7fc';
-      c.stroke();
-      point(x,y,6.3,'#f9faff');
+      if (key === this.id) active = {x,y};
+      else point(x,y,3.8,'#a5b3c4');
     }
+    // 虚线对应下方的日心距离。选中点最后画，行星交会时也不会被盖住。
+    const {x,y} = active;
+    c.save();
+    c.beginPath();
+    c.moveTo(0,0);
+    c.lineTo(x,y);
+    c.lineWidth = 1.7;
+    c.setLineDash([3,4]);
+    c.strokeStyle = '#c4d9f8b0';
+    c.stroke();
+    c.restore();
+    point(0,0,6.3,'#ffda9e');
+    point(x,y,11.6,'#0b121a');
+    c.lineWidth = Math.max(1.7, .85/px);
+    c.strokeStyle = '#e3f1ff';
+    c.stroke();
+    point(x,y,6.1,'#f5f9ff');
   }
 }

@@ -25,7 +25,7 @@ export const ICONS = {
   camera: svg('<path d="M3.5 7h3.3l2-3h6.4l2 3h3.3A1.5 1.5 0 0 1 22 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18.5v-10A1.5 1.5 0 0 1 3.5 7Z"/><circle cx="12" cy="13" r="4.1"/>'),
   globe: svg('<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/>'),
   orbit: svg('<circle cx="12" cy="12" r="3" fill="currentColor"/><ellipse cx="12" cy="12" rx="10.8" ry="5.4" transform="rotate(-32 12 12)"/><circle cx="7" cy="19" r="1" fill="currentColor"/>'),
-  terrain: path('m2 19 7-14 5 10 3-6 5 10H2Zm4-8 3 1.5 2.5-1.5'),
+  terrain: path('M2 19 9.5 5l7.4 14H2Zm11.1-7.1L16 7l6 12h-5.1M6.6 10.5 9 12l2.5-1.3'),
   bookmark: path('M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1Z'),
   screen: path('M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5'),
   shrink: path('M3 9h6V3m6 0v6h6m0 6h-6v6m-6 0v-6H3'),
@@ -35,5 +35,23 @@ export const ICONS = {
   info: svg('<circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.15"/>'),
   download: path('M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'),
   compass: svg('<circle cx="12" cy="12" r="9.5"/><path d="m16.7 7.3-2.8 6.6-6.6 2.8 2.8-6.6Z"/><path d="m10.1 10.1 3.8 3.8"/>'),
-  menu: path('M4 6h16M4 12h16M4 18h16')
+  menu: path('M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z'),
+  diagonal: path('M5 5h14v14M19 5 5 19'),
+  now: svg('<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>')
+};
+
+// 使用线图避免系统把天文符号替换成彩色 emoji。
+export const BODY_SIGNS = {
+  sun: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.1" fill="currentColor" stroke="none"/>'),
+  mercury: svg('<circle cx="12" cy="10.5" r="5.4"/><path d="M6.6 1.4a6 6 0 0 0 10.8 0M12 16v6.5m-3.8-3.2h7.6"/>'),
+  venus: svg('<circle cx="12" cy="8.5" r="6.5"/><path d="M12 15v7.5M8 19h8"/>'),
+  earth: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18"/>'),
+  moon: path('M17 3a9.6 9.6 0 1 0 0 18 10.3 10.3 0 0 1 0-18Z'),
+  mars: svg('<circle cx="9" cy="15" r="6.7"/><path d="M13.8 10.2 21 3m-7 0h7v7"/>'),
+  jupiter: path('M4.8 9c-3.2-4.7 4.3-8.6 6.6-4.3C13.2 8 10 13 3.6 16h17M16 2.5V22'),
+  saturn: path('M7 2v14M3 5h8m-4 9c2-6.7 11.1-7.3 9.6-.9-.7 3.3-6.2 6.8-3.3 8.5 1.5.9 3.6-.6 4.5-2'),
+  uranus: svg('<circle cx="12" cy="18" r="3.5"/><path d="M12 3v11.5M5 8h14M5 2v12M19 2v12"/>'),
+  neptune: path('M4 6v2a8 8 0 1 0 16 0V6M2 8l2-3 2 3m12 0 2-3 2 3m-12-3 2-3 2 3m-2-2v19m-4-3h8'),
+  pluto: path('M7 21V3h6a5 5 0 0 1 0 10H7m0 8h11'),
+  ceres: path('M6 8a6 6 0 1 1 6 6v8m-4-4h8')
 };

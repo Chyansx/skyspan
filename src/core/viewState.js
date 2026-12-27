@@ -22,20 +22,20 @@ export function readTime(params, fallback) {
   return raw?.trim() && Number.isFinite(+raw) ? clampTime(+raw) : fallback;
 }
 
-// 与界面的断点共用一套留白。竖屏给工具和时间轴留空间，矮横屏把工具摆在天体两侧。
+// 宽屏的资料与天体栏分居两侧。窄屏的标题在上方，天体栏和相机按钮在下方。
 export function portraitLayout(w, h) {
   const landscape = h <= 540 && w > h;
   const side = w > 960 && h > 540;
-  const phone = w <= 720;
-  const top = landscape ? 51 : phone ? 106 : h <= 740 ? 67 : 80;
-  const bottom = landscape ? 118 : phone ? (h <= 660 ? 178 : 230) : side ? (h <= 740 ? 151 : 176) : 197;
+  const short = h <= 660;
+  const top = side ? (h <= 740 ? 66 : 86) : landscape ? 51 : short ? 111 : 148;
+  const bottom = side ? (h <= 740 ? 80 : 98) : landscape ? 118 : short ? 178 : 225;
   return {
     // 竖屏下按较短的水平视场容纳主要轨道。
     overviewScale: Math.max(1, 0.9 * h / w),
-    dx: side ? Math.min(156, w * 0.077) : 0,
+    dx: side ? Math.min(132, w * 0.05) : 0,
     dy: (top - bottom) / 2,
-    width: w * (side ? 0.556 : landscape ? 0.51 : phone ? 0.87 : 0.78),
-    height: Math.max(h * 0.36, Math.min(h * 0.72, h - top - bottom))
+    width: w * (side ? 0.54 : landscape ? 0.51 : 0.9),
+    height: Math.max(h * 0.32, Math.min(h * 0.76, h - top - bottom))
   };
 }
 

@@ -4,7 +4,8 @@ import { figureOutline } from '../render/figures.js';
 import { ICONS } from './icons.js';
 
 const ORDER = [SUN, ...PLANETS.slice(0,3), BODY_BY_ID.moon, ...PLANETS.slice(3)];
-const DIAMETERS = [31, 16, 23, 25, 16, 20, 35, 26, 24, 23];
+// 导航的选中圈按含环外径留白，资料页和目录保留原图比例。
+const DIAMETERS = [30, 16, 23, 25, 16, 20, 34, 18, 20, 23];
 
 export function bodyRail() {
   const items = ORDER.map((b,i) => `
@@ -26,7 +27,7 @@ export function bodyRail() {
       </button>
       <div id="map-scale" title="画面中心的水平距离"></div>
       ${[['elevation','地形'],['cities','城市'],['places','地名'],['roads','公路'],['dayNight','昼夜']].map(([id,name]) =>
-        `<button type="button" class="map-toggle" data-map="${id}">${name}</button>`).join('')}
+        `<button type="button" class="map-toggle" data-map="${id}"><span class="map-check">${ICONS.check}</span>${name}</button>`).join('')}
     </div>
     <button type="button" id="all-bodies" class="body-choice" aria-controls="explore-panel" title="浏览全部天体">
       <span class="portrait">${ICONS.menu}</span><span>全部</span>

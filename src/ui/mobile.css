@@ -1,145 +1,165 @@
-@media (max-width: 1170px) {
-  #top-right .icon-btn { min-width: 38px; padding: 0 8px; gap: 6px }
-  #top-right #share-btn span { display: none }
-  #info-card,#compact-info { left: var(--left) }
-  #hud { font-size: 11px }
-  .body-choice { width: clamp(55px,6.7vw,75px) }
-}
-@media (max-height: 740px) {
-  :root { --time-h: 62px; --rail-h: 72px }
-  #topbar { top: calc(var(--safe-t) + 14px) }
-  .surface #hud,#surface-tools { top: calc(var(--safe-t) + 66px) }
-  #body-rail { bottom: calc(var(--bottom) + 6px) }
-  #info-card { top: 44% }
-  #ic-name { font-size: 29px }
-  #ic-key,.ic-actions { margin-top: 14px }
-  #orbit-map { width: 83%; margin-bottom: 12px }
-  #view-tools { gap: 10px }
-  #scale-progress { height: 18px }
-}
-@media (max-height: 640px) {
-  #orbit-map { display: none }
-  #view-tools { gap: 4px }
-  #scale-progress { height: 15px }
-}
+/* 平板和手机上，天体栏随手指横滑。相机与时间轴分居天体栏两侧。 */
 @media (max-width: 960px), (max-height: 540px) {
-  :root { --edge: 18px; --time-h: 64px; --rail-h: 74px }
-  #topbar { grid-template-columns: 1fr minmax(200px,30vw) 1fr; top: calc(var(--safe-t) + 13px) }
-  #brand h1 { font-size: 19px }
-  .logo svg { width: 30px; height: 30px }
-  #brand { gap: 5px }
+  :root { --edge: 22px; --time-h: 64px; --rail-h: 86px; --tools-gap: 8px; --header-y: calc(var(--safe-t) + 14px) }
+  #brand h1 { font-size: 20px }
+  .logo svg { width: 33px; height: 33px }
+  #brand { gap: 7px }
+  #topbar { gap: 19px }
   #top-right .icon-btn span { display: none }
-  #top-right { gap: 3px; margin-right: -4px }
-  #explore-btn { font-size: 13px; padding: 0 5px }
-  #brand::after { display: none }
-  #identity { gap: 14px }
+  #top-right { gap: 4px }
+  #explore-btn { font-size: 13px; padding: 0 6px }
+  #search-wrap { width: min(30vw,260px) }
+  #compact-info {
+    left: var(--left); right: var(--right); top: calc(var(--header-y) + 73px); transform: none;
+    flex-direction: row; justify-content: space-between; gap: 16px; align-items: center;
+  }
+  #ic-restore strong { max-width: 39vw; font-size: 37px }
+  #ic-restore span { font-size: 17px }
+  #ic-restore { gap: 10px }
+  #compact-action { flex: none; padding: 0 17px }
+  #info-card.open,.surface #info-card.open {
+    z-index: 5; left: var(--left); top: calc(var(--header-y) + 57px); transform: none;
+    padding: 18px 22px; width: min(320px,100% - var(--left) - var(--right));
+    max-height: calc(100% - var(--header-y) - 66px - var(--bottom) - var(--rail-h));
+    overflow-y: auto; pointer-events: auto; border-radius: 8px; border: 1px solid var(--stroke); background: var(--panel);
+  }
+  #ic-name:not(.long) { font-size: 32px }
+  #ic-name.long { font-size: 23px }
+  .ic-caption { margin-top: 6px; font-size: 13px }
+  #ic-close { rotate: -90deg; margin-right: -5px }
+  #ic-key { margin-top: 15px; padding-top: 14px }
+  #ic-key b { font-size: 19px }
+  .ic-orbit { margin-top: 13px }
+  #orbit-map canvas { max-width: 190px; justify-self: center }
+  #orbit-map { gap: 4px }
+  .ic-actions { margin-top: 16px }
+  #details-btn { padding: 0 7px }
+  #body-rail {
+    left: 50%; right: auto; top: auto; transform: translateX(-50%); bottom: calc(var(--bottom) + 5px);
+    width: max-content; max-width: calc(100% - var(--left) - var(--right) + 10px); flex-direction: row; gap: 5px;
+  }
+  #rail-scroll { flex-direction: row; scroll-snap-type: x proximity; overflow: auto hidden; touch-action: pan-x }
+  .body-choice {
+    flex-direction: column; justify-content: center; gap: 3px; height: calc(var(--rail-h) - 10px);
+    width: clamp(57px,7.6vw,70px); font-size: 13px; touch-action: pan-x;
+  }
+  .portrait { height: 45px; width: 54px }
+  #rail-scroll .portrait::before { display: none }
+  .body-choice .portrait::after { width: 39px; height: 39px }
+  #overview,#all-bodies { width: 52px }
+  #overview .portrait,#all-bodies .portrait { width: 100% }
+  #hud { font-size: 12px }
+  #h-fov { font-size: 13px }
+  #view-tools { gap: 6px }
+  #lens { gap: 15px }
   #refine-badge.show { position: absolute; left: 50%; top: 100%; width: 24%; height: 1px; background: var(--accent); font-size: 0; animation: waitMap 1.15s ease-in-out infinite alternate }
   #refine-badge i { display: none }
   @keyframes waitMap { from { transform: translateX(-170%) } to { transform: translateX(70%) } }
-  .surface #body-rail { padding: 3px 6px }
-  #map-controls button { padding: 0 8px }
-  .surface #hud,#surface-tools { top: calc(var(--safe-t) + 65px) }
-  .surface #hud { max-width: calc(100vw - 330px); padding: 9px 14px }
+  .surface { --rail-h: 56px }
+  .surface #body-rail { max-width: calc(100% - var(--left) - var(--right)); bottom: calc(var(--bottom) + 8px) }
+  .surface #hud { max-width: calc(100vw - 330px) }
   #h-geo { white-space: normal }
-  #body-rail { bottom: calc(var(--bottom) + 4px) }
-  .body-choice { width: 59px; flex-shrink: 0; gap: 0; font-size: 12px }
-  .portrait { width: 58px }
-  #overview { margin-right: 6px }
-  #all-bodies { margin-left: 6px }
-  #overview::after { right: 0 }
-  #all-bodies::before { left: 0 }
-  #ic-name { font-size: 28px }
-  #ic-name.long { font-size: 21px }
-  #info-card.open,.surface #info-card.open {
-    z-index: 5; left: var(--left); top: auto; bottom: calc(var(--bottom) + var(--rail-h) + 16px);
-    padding: 18px 22px; width: min(300px,100% - var(--left) - var(--right)); max-height: calc(100% - 220px);
-    overflow-y: auto; pointer-events: auto; border-radius: 9px; border: 1px solid var(--stroke);
-    transform: none; background: var(--panel); backdrop-filter: blur(22px);
-  }
-  #ic-key { margin: 15px 0 }
-  #compact-info { left: var(--left); bottom: calc(var(--bottom) + var(--rail-h) + 16px) }
-  #view-tools { gap: 9px; right: var(--right); top: 43% }
-  .tool-set button { width: 36px; height: 36px; min-height: 36px; min-width: 36px }
-  #scale-progress { height: 18px }
-  .tl-nav { gap: 2px }
-  #timeline { gap: 12px }
-  #tl-now { padding: 0 11px; margin-left: 0 }
+  #map-controls button { padding: 0 7px }
+  #timeline { gap: 9px }
+  .tl-date { gap: 6px }
+  .tl-nav { gap: 0 }
+  .tl-nav .icon-btn { min-width: 31px }
   #tl-date { font-size: 13px }
-  .tl-date { column-gap: 5px }
+  #speed-select,#tl-now { font-size: 13px; padding-left: 8px }
+  #tl-now svg { display: none }
+  .tl-slider { margin: 0 10px }
+  .tl-years { font-size: 11px }
 }
 @media (max-width: 720px) {
-  :root { --edge: 16px; --time-h: 92px; --rail-h: 74px }
-  #topbar { grid-template-columns: 1fr auto auto; top: calc(var(--safe-t) + 8px) }
-  #brand h1 { font-size: 18px; letter-spacing: -.6px }
-  #identity { gap: 9px }
+  :root { --edge: 18px; --time-h: 84px; --rail-h: 84px; --tools-gap: 14px; --header-y: calc(var(--safe-t) + 10px) }
+  #topbar { right: calc(var(--right) - 6px); gap: 0; display: grid; grid-template-columns: 1fr auto auto }
+  #brand h1 { font-size: 18px }
+  #brand { gap: 6px }
+  .logo svg { width: 30px; height: 30px }
   #explore-btn { display: none }
-  #top-right { gap: 0; margin-right: -7px }
-  #top-right .icon-btn,#search-toggle { width: 41px; min-width: 36px; padding: 0 8px }
-  #search-toggle { display: flex; height: 40px }
+  #top-right { gap: 0 }
+  #top-right .icon-btn,#search-toggle { width: 42px; min-width: 36px; height: 44px; padding: 0 }
+  #search-wrap { width: auto }
+  #search-toggle { display: flex; color: var(--dim) }
+  #search-toggle svg,#top-right .icon-btn svg { width: 19px; height: 19px }
   #search-wrap:not(.expanded) #search { display: none }
   #search-wrap.expanded {
-    position: absolute; inset: 0; display: flex; align-items: center; z-index: 1;
-    background: #0d121b; border-bottom: 1px solid var(--stroke-2);
+    position: absolute; inset: 0 6px 0 0; display: flex; align-items: center; z-index: 1;
+    background: #0e141c; border: 1px solid var(--stroke-2); border-radius: 6px;
   }
-  #search-wrap.expanded #search { flex: 1; min-width: 0; padding-right: 10px; border: 0 }
+  #search-wrap.expanded #search { flex: 1; min-width: 0; padding: 0 12px 0 2px; background: none; border: 0 }
   #search kbd,.s-icon { display: none }
   #q { font-size: 16px }
   #q::placeholder { font-size: 14px }
-  #suggest { top: 43px; width: 100%; max-height: min(55dvh,450px) }
+  #suggest { top: 48px; width: 100%; max-height: min(55dvh,450px) }
   .sug-sub { display: none }
-  #hud { top: calc(var(--safe-t) + 59px); bottom: auto; right: auto; left: var(--left); align-items: flex-start; gap: 0; color: var(--dim) }
-  .hud-cell { gap: 4px }
+  #compact-info { top: calc(var(--header-y) + clamp(67px,10.15vh,104px)) }
+  #ic-restore { gap: 8px }
+  #ic-restore strong { font-size: clamp(28px,9vw,38px); max-width: 43vw }
+  #ic-restore svg { width: 16px; height: 16px }
+  #compact-action { min-height: 40px; gap: 8px; padding: 0 16px; font-size: 13px }
+  #info-card.open,.surface #info-card.open { width: auto; right: var(--right); padding: 17px 20px }
+  #body-rail { width: 100%; max-width: calc(100% - var(--left) - var(--right) + 12px); gap: 2px }
+  #rail-scroll { mask-image: linear-gradient(to right,transparent,black 6px,black calc(100% - 6px),transparent) }
+  .body-choice { font-size: 12px; width: clamp(53px,14.2vw,68px); gap: 4px }
+  .body-choice .portrait::after { width: 37px; height: 37px }
+  .portrait { height: 42px }
+  .portrait canvas { width: 53px; height: 39.75px }
+  #overview,#all-bodies { width: 44px }
+  #lens { gap: 7px }
+  #hud { gap: 0; flex-direction: column; align-items: flex-start }
+  .hud-cell { gap: 4px; font-size: 11px }
+  #hud .h-subject { max-width: 23vw; overflow: hidden }
   #h-target { display: none }
-  .surface #hud { max-width: none; right: var(--right); top: calc(var(--safe-t) + 54px); padding: 7px 8px; align-items: center; text-align: center }
-  #h-geo { font-size: 11px; line-height: 1.5; display: flex; flex-wrap: wrap; gap: 0 14px; justify-content: center }
+  #h-fov { min-width: 62px; font-size: 12px }
+  #scale-progress,#zoom-tools::before { display: none }
+  .tool-set button { min-width: 39px; height: 42px }
+  .tool-set svg { width: 18px; height: 18px }
+  #zoom-tools { gap: 1px }
+  #view-tools { gap: clamp(1px,1.2vw,7px); right: calc(var(--right) - 6px) }
+  #ui-root.surface::before { --map-top: calc(var(--header-y) + 118px) }
+  .surface #hud {
+    left: var(--left); right: var(--right); top: calc(var(--header-y) + 91px);
+    max-width: none; min-height: 0; align-items: center;
+  }
+  #h-geo { font-size: 11px; line-height: 1.55; display: flex; flex-wrap: wrap; gap: 1px 12px; justify-content: center }
   #h-geo span { white-space: nowrap }
   #h-sun::before { content: none }
-  #surface-tools { top: auto; bottom: calc(var(--bottom) + var(--rail-h) + 16px); left: var(--left); right: var(--right); justify-content: space-between }
+  .surface #surface-tools { top: calc(var(--header-y) + 44px); right: calc(var(--right) - 7px); justify-content: space-between }
   #surface-tools button { padding: 0 10px }
-  .surface { --rail-h: 53px }
-  .surface #body-rail { bottom: calc(var(--bottom) + 6px); width: auto; max-width: calc(100% - var(--left) - var(--right)); padding: 1px 4px }
-  .surface #overview,.surface #all-bodies { min-width: 40px; width: 40px; font-size: 12px; margin: 0 }
-  .surface .portrait,.map-toggle::before { display: none }
+  .surface #view-tools,.surface #zoom-tools { gap: 0 }
+  .surface #zoom-tools { left: var(--left) }
+  .surface #view-tools { right: calc(var(--right) - 5px) }
+  .surface .tool-set button { min-width: 38px; height: 40px }
+  .surface #body-rail { gap: 0; bottom: calc(var(--bottom) + 7px); width: 100% }
+  .surface #overview,.surface #all-bodies { width: 40px; padding: 0; font-size: 12px }
+  .surface .portrait { display: none }
   .surface #map-controls { gap: 0; justify-content: space-evenly; flex: 1 }
-  #map-controls button { min-width: 38px; padding: 0 5px; color: #b8c0cd; font-size: 12px; gap: 2px }
-  #map-controls .map-toggle[aria-pressed=true] { color: var(--accent); text-decoration: underline; text-underline-offset: 6px }
-  #map-scale { display: none }
-  @media (orientation: portrait) {
-    .surface #view-tools { left: var(--left) }
-    .surface:not(.off-uiHud) #view-tools #map-scale {
-      display: block; color: var(--text); font-size: 11px; margin-right: auto;
-      padding: 6px 2px; width: min(25vw,96px); text-shadow: 0 1px 3px #000;
-    }
-    #map-scale::after { filter: drop-shadow(0 1px 1px #000) }
-  }
-  #map-controls [data-map="roads"] { display: none }
-  .surface #north-up { font-size: 0 }
+  #map-controls button { min-width: 36px; min-height: 42px; padding: 0 3px; font-size: 12px; gap: 5px }
+  .map-check { width: 11px; height: 11px }
+  .map-check svg { width: 9px; height: 9px; stroke-width: 3 }
+  #map-scale,#map-controls [data-map="roads"] { display: none }
+  .surface:not(.off-uiHud) #zoom-tools #map-scale { display: block; font-size: 11px; width: 89px; margin-right: 5px; color: var(--text) }
+  .surface #north-up { font-size: 0; gap: 0 }
   #north-up svg { width: 24px; height: 24px }
-  #view-tools { top: calc(var(--safe-t) + 56px); right: calc(var(--right) - 7px); transform: none; flex-direction: row; gap: 5px }
-  #view-tools .tool-set { display: flex; gap: 1px; padding: 2px }
-  #scale-progress { display: none }
-  .surface #view-tools { top: calc(var(--safe-t) + 110px); right: var(--right); justify-content: flex-end }
-  #view-tools svg { width: 17px; height: 17px }
-  #compact-info { bottom: calc(var(--bottom) + var(--rail-h) + 12px); left: calc(var(--left) + 4px); right: calc(var(--right) + 3px); justify-content: space-between }
-  #info-card.open,.surface #info-card.open { width: auto; right: var(--right); max-height: calc(100% - var(--safe-t) - var(--rail-h) - var(--bottom) - 83px); padding: 16px 20px }
-  #orbit-map { margin: 0 auto 14px; max-width: 175px }
-  #body-rail { max-width: calc(100% - var(--left) - var(--right) + 12px); width: 100% }
-  #rail-scroll { mask-image: linear-gradient(to right,transparent,black 8px,black calc(100% - 8px),transparent) }
-  #overview,#all-bodies { width: 48px }
-  #timeline { display: grid; grid-template-columns: auto 1fr auto auto; grid-template-rows: 34px 44px; gap: 3px 9px; padding-top: 5px }
-  #tl-play { width: 36px; height: 36px }
+  #timeline { display: grid; grid-template-columns: auto 1fr auto auto; grid-template-rows: 32px 44px; gap: 2px 10px; padding-top: 3px }
+  .tl-nav { grid-column: 1; grid-row: 2 }
+  #tl-play { width: 34px; height: 34px }
   .tl-nav .icon-btn { display: none }
-  .tl-slider { grid-column: 1/-1; grid-row: 1; height: 35px; grid-template-rows: 20px 14px }
-  #time-range { height: 20px }
-  .tl-ticks { font-size: 10px; line-height: 1.3 }
-  .tl-ticks::before { top: 11px }
-  #speed-select { width: 79px; padding: 0 18px 0 7px; font-size: 12px; height: 36px }
-  .speed-wrap svg { width: 13px; right: 7px }
-  .tl-date { justify-self: start; padding: 3px 0 }
+  .tl-slider { grid-column: 1/-1; grid-row: 1; height: 32px; margin: 0 6px }
+  .tl-ticks { top: 6px }
+  .tl-ticks svg { height: 9px }
+  .tl-years { font-size: 10px; margin-top: 2px }
+  #time-range::-webkit-slider-thumb { height: 16px }
+  #time-range::-moz-range-thumb { height: 16px; transform: translateY(-8px) }
+  #speed-select { width: 79px; padding: 0 17px 0 6px; font-size: 12px }
+  .speed-wrap svg { width: 13px; right: 5px }
+  .reverse .speed-wrap::before { position: absolute; left: 0; content: '−'; font-size: 15px; pointer-events: none }
+  .reverse #speed-select { padding-left: 11px }
+  .tl-date { justify-self: start }
   .tl-date svg { display: none }
-  #tl-date { letter-spacing: 0; font-size: 12px }
-  #tl-speed-label { font-size: 11px }
-  #tl-now { font-size: 12px; padding: 0 8px; height: 36px }
+  #tl-date { letter-spacing: 0; font-size: clamp(12px,3.25vw,14px); white-space: nowrap }
+  #tl-now { padding: 0 7px; margin: 0 -4px 0 0 }
   .panel,#tl-pop,#explore-panel,#detail-panel {
     position: absolute; top: auto; left: var(--left); bottom: calc(var(--safe-b) + 14px); right: var(--right); width: auto;
     max-height: calc(100% - var(--safe-t) - var(--safe-b) - 72px); padding: 18px;
@@ -148,66 +168,94 @@
   .panel-head { margin-bottom: 12px }
   .lp-row { min-height: 44px }
   #tl-pop { bottom: calc(var(--bottom) + 14px) }
-  #tl-pop input { font-size: 14px; min-width: 0; padding: 8px }
+  #tl-pop input { font-size: 16px; min-width: 0; padding: 8px }
   #tl-pop .primary { padding: 0 11px }
   #save-name { font-size: 16px }
-  #toast { top: calc(var(--safe-t) + 108px); width: max-content; max-width: 90vw; text-wrap: balance; white-space: normal; text-align: center }
-  .surface #toast { top: calc(var(--safe-t) + 158px) }
+  #toast { top: calc(var(--safe-t) + 64px); width: max-content; max-width: 90vw; text-wrap: balance; white-space: normal; text-align: center }
+  .surface #toast { top: calc(var(--safe-t) + 125px) }
   @keyframes slideUp { from { transform: translateY(14px); opacity: .4 } }
 }
 @media (max-width: 374px) {
-  :root { --edge: 10px }
-  #top-right .icon-btn,#search-toggle { width: 37px; padding: 0 7px }
-  #view-tools button { min-width: 32px; width: 32px }
+  :root { --edge: 11px }
+  #top-right .icon-btn,#search-toggle { width: 37px }
+  #view-tools { gap: 0 }
+  #lens { gap: 4px }
+  .h-fov { flex-direction: column; align-items: flex-start; gap: 0; line-height: 1.35 }
+  .off-uiInfo .h-fov span:first-child { display: none }
+  .tool-set button,.surface .tool-set button { min-width: 35px }
   #brand h1 { font-size: 17px }
+  #brand { gap: 4px }
   #timeline { column-gap: 4px }
-  #tl-date { font-size: 11px }
+  #tl-date { font-size: 12px }
   #tl-now { padding: 0 5px }
-  #speed-select { width: 73px; padding-left: 5px }
-  .panel,#tl-pop,#explore-panel,#detail-panel { padding: 14px }
+  #speed-select { width: 73px; padding-left: 4px }
+  #overview,#all-bodies { width: 40px }
+  .surface:not(.off-uiHud) #zoom-tools #map-scale { width: 61px; margin-right: 1px }
+  #map-controls button { min-width: 31px; gap: 3px }
+  .surface #overview,.surface #all-bodies { width: 36px }
+  .body-choice { width: 51px }
+  #ic-restore span { display: none }
+  #info-card.open,.surface #info-card.open,.panel,#tl-pop,#explore-panel,#detail-panel { padding: 14px }
   .destination { padding: 7px; gap: 6px }
   .destination small { font-size: 11px }
 }
-@media (max-height: 660px) and (max-width: 720px) {
-  :root { --time-h: 57px; --rail-h: 65px }
+@media (max-height: 660px) and (max-width: 960px) {
+  :root { --header-y: calc(var(--safe-t) + 4px); --time-h: 56px; --rail-h: 73px; --tools-gap: 4px }
   #timeline { display: flex; justify-content: space-between; padding-top: 0 }
+  #compact-info { top: calc(var(--header-y) + 54px) }
+  #ic-restore strong { font-size: 28px }
+  #compact-action { min-height: 38px }
+  .body-choice { gap: 1px }
+  .portrait { height: 40px }
+  #info-card.open,.surface #info-card.open { max-height: calc(100% - var(--header-y) - var(--safe-b) - 70px) }
+}
+@media (max-height: 660px) and (max-width: 720px) {
   .tl-slider { display: none }
-  #compact-info,#surface-tools { bottom: calc(var(--bottom) + var(--rail-h) + 8px) }
-  .body-choice { font-size: 11px }
-  .portrait { height: 42px }
+  .tl-nav { order: -1 }
 }
 @media (max-height: 540px) and (orientation: landscape) {
-  :root { --edge: 14px; --time-h: 51px; --rail-h: 59px }
-  #topbar { top: calc(var(--safe-t) + 5px); gap: 6px }
+  :root { --edge: 15px; --header-y: calc(var(--safe-t) + 5px); --time-h: 51px; --rail-h: 61px; --tools-gap: 4px }
   #search { height: 36px; gap: 7px; padding: 0 10px }
   #search kbd { display: none }
   #q::placeholder { font-size: 12px }
-  #identity { gap: 7px }
   #brand h1 { font-size: 17px }
-  #hud { top: 50px; right: auto; left: var(--left); bottom: auto; align-items: flex-start; gap: 0; font-size: 10px }
-  .surface #hud { left: var(--left); top: 50px; max-width: 60%; padding: 5px 8px }
-  #view-tools,.surface #view-tools { top: 44%; transform: translateY(-50%); right: var(--right); flex-direction: row; gap: 3px }
-  #view-tools .tool-set { display: flex; padding: 1px; flex-direction: column }
-  #view-tools .icon-btn { min-height: 33px; width: 32px; height: 33px; min-width: 32px }
-  #scale-progress { display: none }
+  #lens,.surface #zoom-tools,#view-tools,.surface #view-tools {
+    top: calc((100% - var(--bottom) - var(--rail-h)) / 2 + 25px); transform: translateY(-50%);
+    bottom: auto; flex-direction: column;
+  }
+  #lens,.surface #zoom-tools { right: calc(var(--right) + 47px); left: auto; gap: 2px }
+  #view-tools,.surface #view-tools { right: var(--right); gap: 1px }
+  #zoom-tools { flex-direction: column; gap: 1px }
+  #zoom-tools::before,#scale-progress { display: none }
+  #view-tools .icon-btn,#zoom-tools .icon-btn { min-height: 33px; width: 35px; height: 33px; min-width: 35px }
+  #hud { position: absolute; top: calc(100% + 6px); right: 0 }
+  #hud .h-subject { display: none }
+  .hud-cell { font-size: 11px }
+  #h-fov { font-size: 11px; min-width: auto }
+  #ui-root.surface::before { --map-top: 62px; --map-bottom: calc(var(--bottom) + 45px) }
+  .surface #hud { left: var(--left); right: auto; top: 51px; max-width: 66%; min-height: 0 }
   #timeline { display: flex; gap: 12px; padding-top: 0 }
   .tl-nav .icon-btn { display: none }
   .tl-slider { display: grid }
-  #compact-info,#surface-tools { right: auto; top: auto; bottom: calc(var(--bottom) + var(--rail-h) + 10px); flex-direction: column; align-items: start; gap: 3px }
-  #ic-restore { font-size: 21px }
-  #compact-action,#surface-tools button { min-height: 34px }
-  #ic-restore strong { max-width: 24vw }
-  .surface #body-rail { bottom: calc(var(--bottom) + 4px); height: 44px }
+  #compact-info,.surface #surface-tools {
+    right: auto; top: auto; bottom: calc(var(--bottom) + var(--rail-h) + 10px);
+    flex-direction: column; align-items: start; gap: 4px;
+  }
+  #ic-restore strong { max-width: 24vw; font-size: 24px }
+  #ic-restore span { display: none }
+  #compact-action,#surface-tools button { min-height: 34px; padding: 0 10px; font-size: 12px }
+  .surface #body-rail { bottom: calc(var(--bottom) + 3px); height: 44px }
   .surface { --rail-h: 48px }
-  #info-card.open,.surface #info-card.open { top: 54px; bottom: auto; max-height: calc(100% - 66px); width: 300px; z-index: 5 }
+  #info-card.open,.surface #info-card.open { top: 52px; bottom: auto; max-height: calc(100% - 64px); width: min(300px,84vw) }
   .panel,#tl-pop,#detail-panel,#explore-panel { left: auto; bottom: 10px; top: auto; right: var(--right); max-height: calc(100% - 20px); width: min(375px,85vw) }
-  #body-rail { bottom: calc(var(--bottom) + 2px); height: var(--rail-h) }
-  .body-choice { width: 52px; font-size: 11px }
+  #body-rail { bottom: calc(var(--bottom) + 2px); gap: 3px }
+  .body-choice,#overview,#all-bodies { width: 52px; height: 58px; gap: 1px; font-size: 11px }
   .portrait { height: 36px; width: 47px }
-  .portrait canvas { width: 48px; height: 36px }
+  .portrait canvas { width: 47px; height: 35.25px }
+  .body-choice .portrait::after { width: 33px; height: 33px }
   #suggest { max-height: calc(100dvh - 62px); top: 42px }
   #toast,.surface #toast { top: calc(var(--safe-t) + 48px) }
 }
-@media (prefers-reduced-motion:reduce) {
+@media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important }
 }
