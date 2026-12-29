@@ -20,10 +20,10 @@
 
 更新仓库简介时沿用英文在前、中文在后的顺序，每种语言不超过 120 个字符。建议文案如下。
 
-> Explore the solar system in 3D, follow the Moon and save views of Earth. Runs offline in a browser.
+> Code-only solar-system visualization testing AI coding: 130 AU overview to Earth surface, zero assets, offline-ready.
 >
-> 在浏览器中观察三维太阳系、跟随月相变化、探索地球地表，支持视角收藏和离线使用。
+> 以真实天体数据检验 AI 代码能力的太阳系可视化工程。零外部素材，全代码绘制，从 130 AU 全景连续缩放到地球球面地表，支持离线运行。
 
-英文主题词参见 `package.json` 的 `keywords`。本地文档更新不会更改 GitHub About。
+主题词使用 `package.json` 的 `keywords`，其中 `ai-code-evaluation`、`zero-asset`、`code-generated` 和 `offline` 对应项目的检验目标与工程约束。搜索用于在内置场景中导航。项目不提供天文查阅或观测规划服务。本地文档更新不会更改 GitHub About。
 
 [架构说明](./architecture.md) · [构建与部署](./release.md) · [中文使用说明](../README.zh-CN.md) · [English](../README.md)

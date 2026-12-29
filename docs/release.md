@@ -7,14 +7,18 @@
 ```sh
 npm ci
 npm test
+npm run verify:orbits
 npm run build
-npm run test:e2e -- --reuse-build
 npm run build:portable
+npm run verify:build
+npm run test:e2e -- --reuse-build
 ```
+
+`verify:orbits` 离线比较随源码提供的 190 个星历位置。可在本机另备同版 DE440s，用 `npm run verify:orbits -- /path/to/de440s.bsp` 复核读取器。`verify:build` 要求站点和单文件均已生成，检查独立素材、图标与高程、许可、站点预缓存及完整性摘要，并输出每个文件的字节数、gzip 大小与 SHA-256。两项检查各自独立，具体范围见[验证说明](./verification.md)。
 
 `npm run preview` 可在本机预览最近生成的 `dist/`。日常开发可运行 `npm run dev`，这个模式不安装离线缓存。
 
-浏览器测试自动寻找 Chrome、Chromium 或 Edge，默认使用临时用户目录和独立的浏览器上下文。输出在 `tests/e2e/out/`。只复测一组场景时，可执行 `npm run test:e2e -- --reuse-build mobile`。省略 `--reuse-build` 时会先构建。下表中的选项均可省略。
+浏览器测试自动寻找 Chrome、Chromium 或 Edge，默认使用临时用户目录和独立的浏览器上下文。输出在 `tests/e2e/out/`。只复测一组场景时，可执行 `npm run test:e2e -- --reuse-build 05-mobile`。用 `npm run test:e2e -- --reuse-build 08-scale` 复查全景与地表之间的滚轮缩放。省略 `--reuse-build` 时会先构建。下表中的选项均可省略。
 
 | 环境变量 | 用途 |
 | --- | --- |
@@ -33,7 +37,7 @@ npm run build:portable
 
 `vite.config.js` 为站点文件生成完整性摘要，结合 Service Worker 模板生成版本号。先保存全部资源，再激活新缓存。不能独立替换其中某一个文件而继续使用旧清单。验证新构建时建议按以下顺序操作。
 
-1. 首次访问 HTTPS 或 localhost 的网站。打开「帮助」，等离线使用一栏显示已保存。断网后重新打开带 `?focus=saturn` 的网址，并进入地表查看细节。
+1. 在新的浏览器配置中访问 HTTPS 或 localhost 的网站。打开「帮助」，等离线使用一栏显示已保存。可在开发者工具的 Cache Storage 中核对清单，数量以 `verify:build` 的 `site.precacheCount` 为准。停止本地预览服务器或在浏览器中模拟断网。重新打开带 `?focus=saturn` 的网址，再用搜索框导入单文件保存的地表视角码，刷新对应的站点分享链接并检查地表细化。
 2. 在旧页面打开时部署下一版。等「帮助」提示可以更新后，选择「更新并重新打开」。当前时间、目标、相机和图层应随页面恢复。
 3. 如果更新包缺失资源或摘要不一致，旧缓存会保留。若当前缓存缺失文件，可以联网后在「帮助」里重新保存。激活时只清理本部署路径下的旧缓存。
 
@@ -42,6 +46,8 @@ npm run build:portable
 ## 单文件
 
 `npm run build:portable` 由 `scripts/portable.mjs` 生成 `portable/SkySpan.html`。CSS、运行时代码、计算线程、图标、高程和许可说明都嵌入文件，页面无需安装 Service Worker。直接用支持 WebGL 2 的浏览器打开。验证时应从第一次载入就断网，检查地球、地表、刷新后的收藏、视角码和 PNG 下载。
+
+还可以在首次载入前禁用 Worker，检查解码、云层与地表能在主线程完成。此时大范围移动和首次加载可能需要更长时间。
 
 单文件分享使用 `SkySpan?` 开头的视角码，其他人可在网站版或单文件版中粘贴到搜索框。分享码不含电脑上的文件路径。移动或改名可能改变浏览器保存收藏的位置。
 
