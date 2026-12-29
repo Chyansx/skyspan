@@ -288,10 +288,12 @@ vec3 airless(vec3 p, vec3 n, Landform f, float pixel, out vec3 normal) {
   vec2 deposit = vec2(0.);
   if (uRelief>0.) {
     vec2 bend = vec2(broad+.21*crag,mineral-.35*crag)*vec2(.015,.033);
-    deposit = uRelief*vec2(texture2D(uImpact,vUv+bend).r,texture2D(uImpact,vUv).g);
+    vec2 spray = vec2(.0012*mineral+.00036*crag,.0017*broad+.00067*fine);
+    float rays = mix(texture2D(uImpact,vUv).g,texture2D(uImpact,vUv+spray).g,.54);
+    deposit = uRelief*vec2(texture2D(uImpact,vUv+bend).r,rays);
   }
   float stain = mineral+.63*broad+.33*crag;
-  float scatter = clamp(deposit.g*(1.+.37*fine+.29*crag),0.,1.);
+  float scatter = clamp(deposit.g*(1.+.53*fine+.45*crag+.37*grains+.26*mineral),0.,1.);
   float terrain = clamp(.99+.57*f.edge+.066*rough+.047*clamp(f.local,-1.5,1.5),.71,1.29);
   vec3 col;
   float wear;

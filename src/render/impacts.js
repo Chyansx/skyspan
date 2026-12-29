@@ -66,6 +66,33 @@ function surfaceStamp() {
   };
 }
 
+// 每束溅射物有自己的方位、开角、射程和断续的次级细束。
+// 角度以整周回绕；离坑口越近，覆盖物越容易连成扇面。
+function rayField(random) {
+  const count = 8 + Math.floor(random()*7);
+  const lobes = Array.from({length:count}, () => ({
+    center: .23+.54*random(), width: .019+.074*random()**2,
+    reach: .26+.74*random(), density: .39+.68*random(),
+    phase: 2*Math.PI*random(), split: (random()-.5)*.26
+  }));
+  return (angle, r, t) => {
+    const x = (angle/(2*Math.PI)+1)*count;
+    const arm = lobes[Math.floor(x)%count];
+    if (t>=arm.reach) return 0;
+    const u = t/arm.reach;
+    const bend = .018*Math.sin(arm.phase+r*.46)+arm.split*.39*u;
+    const d = x-Math.floor(x)-arm.center-bend;
+    const width = arm.width + .14/(1+r*.43);
+    if (Math.abs(d)>3*width+.14) return 0;
+    const tail = Math.sin(arm.phase*3+r*.69);
+    const main = Math.exp(-((d/width)**2));
+    const fork = (d-arm.split-.022*tail)/(width*.52);
+    const strands = .69 + .24*Math.cos(arm.phase+d*74)+.14*Math.cos(arm.phase*.48+1.31*r);
+    const streak = Math.max(0,main*strands+.57*Math.exp(-fork*fork));
+    return streak*arm.density*(1-u)**.83*(.84+.16*tail);
+  };
+}
+
 // 仅两通道，R 用作月海范围，G 用作喷发沉积。在局部球面上求方位角，
 // 让远处的溅射物呈稀疏、长短不一的射纹，避免沿着纬线拉长。
 function* deposits(id) {
@@ -82,8 +109,7 @@ function* deposits(id) {
   for (const [lon,lat,size,power] of id === 'moon' ? LUNAR : MERCURIAN) {
     yield;
     const phase = random()*Math.PI*2;
-    const spokes = 6 + Math.floor(random()*8);
-    const branch = 19 + Math.floor(random()*16);
+    const rays = rayField(random);
     const length = 19 + 17*random();
     const s = Math.sin(lat*RAD), c = Math.cos(lat*RAD);
     const radius = size*(power > .6 ? length : 2);
@@ -95,12 +121,10 @@ function* deposits(id) {
       if (arc >= radius) return;
       const a = Math.atan2(cosY*Math.sin(dx),c*sinY - s*cosY*Math.cos(dx)) + phase;
       const range = arc/size;
-      const strand = .49*Math.sin(spokes*a+.017*range)+.36*Math.sin(branch*a+phase);
-      const ray = strand+.23*Math.cos(47*a+.014*range)+.19*Math.sin(85*a+phase);
-      const ejecta = clamp((range-.42)*2.1)*Math.exp(-Math.max(0,range-1.)*.68);
-      const fan = .75+.25*Math.cos(3*a+phase);
-      const beam = Math.max(0,ray)**2*clamp((range-1.)*.7)*(1-arc/radius)**1.48;
-      const value = clamp((ejecta*.88+beam*fan*.88)*power*(.68+.7*random()));
+      const fan = .77+.14*Math.cos(3*a+phase)+.11*Math.sin(7*a+phase);
+      const ejecta = clamp((range-.53)*2.14)*Math.exp(-Math.max(0,range-1.)*.62);
+      const beam = rays(a,range,arc/radius)*clamp((range-.92)*.99);
+      const value = clamp((ejecta*.8+beam*1.39)*fan*power*(.32+1.21*random()));
       data[i*2+1] = Math.max(data[i*2+1],Math.round(255*value));
     });
   }
