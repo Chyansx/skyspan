@@ -12,9 +12,18 @@ export const ELEV_MIN = -10635;
 export const ELEV_MAX = 7000;
 export const ELEV_DATA_URL = 'data/elevation.bin';
 
-/** 解码 zigzag-delta varint 字节流（3600×1800，南→北、西→东；乘 5 得米）为 Int16Array（米） */
-export function decodeElevBytes(bytes) {
-  const n = ELEV_W * ELEV_H;
+// 附加数值格网同样按南到北、西到东排列。min 为运行时 GPU 编码的零点。
+// 文件只含高度差值，以 gzip 保存。原始产品、字节序与采样方法见 scripts/encode-relief.mjs。
+export const RELIEF = {
+  mars:    { file: 'data/mars.bin',    w: 2880, h: 1440, quant: 8, min: -9216,  max: 22000 },
+  moon:    { file: 'data/moon.bin',    w: 2880, h: 1440, quant: 8, min: -12288, max: 12000 },
+  mercury: { file: 'data/mercury.bin', w: 2880, h: 1440, quant: 4, min: -6144,  max: 5400 }
+};
+const EARTH = { w: ELEV_W, h: ELEV_H, min: ELEV_MIN, max: ELEV_MAX, quant: ELEV_QUANT };
+
+/** 解码 zigzag-delta varint 字节流（南→北、西→东）为 Int16Array（米）。 */
+export function decodeElevBytes(bytes, { w, h, min, max, quant } = EARTH) {
+  const n = w * h;
   if (!(bytes instanceof Uint8Array) || bytes.length < n || bytes.length > 2 * n) {
     throw new Error('高程数据长度不符');
   }
@@ -23,16 +32,38 @@ export function decodeElevBytes(bytes) {
   for (let k = 0; k < n; k++) {
     if (p >= bytes.length) throw new Error('高程数据不完整');
     let v = bytes[p++];
-    // 从最深海沟到最高山地的量化差值经 zigzag 编码后也只需两个字节。
+    // 各格网相邻样本的差值经 zigzag 编码后至多两个字节。
     if (v & 0x80) {
       const next = bytes[p++];
       if (!next || next > 0x7f) throw new Error('高程差值编码无效');
       v = (v & 0x7f) | (next << 7);
     }
-    prev += ((v >>> 1) ^ -(v & 1)) * ELEV_QUANT;
-    if (prev < ELEV_MIN || prev > ELEV_MAX) throw new Error('高程值超出格网范围');
+    prev += ((v >>> 1) ^ -(v & 1)) * quant;
+    if (prev < min || prev > max) throw new Error('高程值超出格网范围');
     out[k] = prev;
   }
   if (p !== bytes.length) throw new Error('高程数据存在多余字节');
   return out;
+}
+
+// 站点与单文件、Worker 与主线程用同一解码器。保留实际米制值供数值复测。
+export async function decodeHeightGrid(buf, body) {
+  const spec = RELIEF[body];
+  if (!spec) return decodeElevBytes(new Uint8Array(buf));
+  const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const data = await new Response(stream).arrayBuffer();
+  return decodeElevBytes(new Uint8Array(data), spec);
+}
+
+// 双通道线性拆分为高 8 位、低 4 位。插值两通道再相加等价于插值原始高程。
+// WebGL 2 的 RG8 支持双线性和 mip 过滤，无需半浮点扩展或预存法线图。
+export function encodeHeightPairs(grid, body) {
+  const { min, quant } = RELIEF[body];
+  const data = new Uint8Array(grid.length*2);
+  for (let i=0; i<grid.length; i++) {
+    const code = (grid[i]-min)/quant;
+    data[2*i] = code>>4;
+    data[2*i+1] = (code&15)*17;
+  }
+  return data;
 }

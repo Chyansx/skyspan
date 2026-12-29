@@ -1,13 +1,13 @@
 // 高程数据异步加载：fetch 独立二进制 → Worker 解码（失败回退主线程）→ 注入 terrain 格网
-import { ELEV_DATA_URL, decodeElevBytes } from '../data/elevation.js';
+import { ELEV_DATA_URL, RELIEF, decodeHeightGrid, encodeHeightPairs } from '../data/elevation.js';
 import { setElevGrid, hasElevGrid } from './terrain.js';
 import { createElevationWorker } from './workers.js';
 import { workerTask } from './workerTask.js';
 
 let _loading = null;
 
-async function readBytes() {
-  const embedded = document.getElementById('elevation-data');
+async function readBytes(body) {
+  const embedded = document.getElementById(body ? body + '-data' : 'elevation-data');
   if (embedded) {
     const base64 = embedded.textContent.trim();
     const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(base64)
@@ -15,9 +15,22 @@ async function readBytes() {
     embedded.remove();
     return bytes.buffer;
   }
-  const res = await fetch(new URL(ELEV_DATA_URL, document.baseURI));
+  const res = await fetch(new URL(body ? RELIEF[body].file : ELEV_DATA_URL, document.baseURI));
   if (!res.ok) throw new Error(`高程数据加载失败（HTTP ${res.status}）`);
   return res.arrayBuffer();
+}
+
+export async function loadHeightGrid(body) {
+  const buf = await readBytes(body);
+  if (typeof Worker !== 'undefined') {
+    try {
+      // 保留本地副本，线程不可用时无需再次加载。
+      const copy = buf.slice(0);
+      return (await workerTask(createElevationWorker, { buf: copy, body }, [copy])).grid;
+    } catch { /* 回退主线程 */ }
+  }
+  const heights = await decodeHeightGrid(buf, body);
+  return body ? encodeHeightPairs(heights, body) : heights;
 }
 
 /**
@@ -28,16 +41,7 @@ export function loadElevation() {
   if (hasElevGrid()) return Promise.resolve(null);
   if (_loading) return _loading;
   _loading = (async () => {
-    const buf = await readBytes();
-    let grid = null;
-    if (typeof Worker !== 'undefined') {
-      try {
-        // 保留本地副本，线程不可用时无需再次加载。
-        const copy = buf.slice(0);
-        grid = (await workerTask(createElevationWorker, { buf: copy }, [copy])).grid;
-      } catch { /* 回退主线程 */ }
-    }
-    if (!grid) grid = decodeElevBytes(new Uint8Array(buf));
+    const grid = await loadHeightGrid();
     setElevGrid(grid);
     return grid;
   })();

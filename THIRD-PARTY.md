@@ -26,6 +26,9 @@
 | 亮星位置/星等/颜色 | Yale Bright Star Catalogue, 5th Revised Ed.（BSC5，9096 颗恒星，经公开 JSON 整理） | 公有领域 / 学术引用 | 数值常量，内嵌于 `src/data/star_data.js`，运行期解码为 Float32Array |
 | 海岸线轮廓 | Natural Earth 1:10m `ne_10m_land`（构建期直接解析原始 Shapefile 全精度坐标，量化 0.001° 并按 ±360° 展开经度） | Public Domain（naturalearthdata.com） | base64 + zigzag-delta 编码常量，内嵌于 `src/data/coastline_data.js`，运行期解码为 `{ outer, holes }` 多边形 |
 | 全球高程/水深 | Mapzen / AWS Open Data Terrain Tiles v1.1（z6 terrarium 瓦片 4096 张，底层含 SRTM、ASTER GDEM、ETOPO1、GEBCO 等公开数据，经拼接重采样为 0.1°×0.1° 格心格网 3600×1800）；\|lat\|>85° 极区由 NOAA ETOPO1 0.25° 格网补齐 | Terrain Tiles 数据为公开数据汇编（主要为公有领域/CC0 源与 OpenStreetMap 派生数据，详见 https://registry.opendata.aws/terrain-tiles/ 及 Mapzen Terrain Tiles 文档）；ETOPO1 为 Public Domain（NOAA NGDC） | 5 m 量化 zigzag-delta varint 二进制文件 `public/data/elevation.bin`（6.93 MB，gzip ≈5.1 MB），由 `src/core/elevationLoader.js` 异步加载并经 `elevationWorker.js` 解码为 `Int16Array`，运行期做 Catmull-Rom 双三次插值；地形 Worker 接收已校验的格网副本。单文件版将同一份二进制内容以 Base64 内嵌 |
+| 火星地形 | [NASA PDS · MGS MOLA MEGDR](https://pds-geosciences.wustl.edu/mgs/mgs-m-mola-5-megdr-l3-v1/mgsl_300x/meg016/megt90n000eb.lbl)，MEGT90N000EB，Smith 等 | MGS-M-MOLA-5-MEGDR-L3-V1.0，公开激光高度计资料，火星表面相对水准面的高程，单位米 | 16 格/度，2×2 均值、8 m 量化，`public/data/mars.bin` |
+| 月球地形 | [NASA PDS · LRO LOLA GDR](https://pds-geosciences.wustl.edu/lro/lro-l-lola-3-rdr-v1/lrolol_1xxx/data/lola_gdr/cylindrical/img/ldem_16.lbl)，LDEM_16，2019-03-15，LOLA 科学团队 | LRO-L-LOLA-4-GDR-V1.0，公开激光高度计资料，半径相对 1737.4 km 参考球的差值，原始值乘 0.5 得米 | 16 格/度，2×2 均值、8 m 量化，`public/data/moon.bin` |
+| 水星地形 | [NASA PDS · MESSENGER MDIS](https://planetarydata.jpl.nasa.gov/img/data/messenger/MESSDEM_1001/DEM/GLOBAL/IMG/MSGR_DEM_USG_SC_I_V02.LBL)，MSGR_DEM_USG_SC_I_V02，USGS，Becker 等 | MESS-H-MDIS-5-DEM-ELEVATION-V1.0，公开立体测量数字高程，投影参考球 2439.4 km，原始值乘 0.5 得米 | 64 格/度，8×8 均值、4 m 量化，`public/data/mercury.bin` |
 | 内陆湖泊轮廓 | [Natural Earth 1:10m `ne_10m_lakes` 5.0.0](https://naturalearth.s3.amazonaws.com/10m_physical/ne_10m_lakes.zip)（scalerank ≤ 8，885 个有效湖面、131,201 个顶点、221 个湖中岛内环） | Public Domain（naturalearthdata.com） | 保留 NE_ID 和多边形归属，内嵌于 `src/data/lake_data.js` |
 | 河流水系 | Natural Earth 1:10m `ne_10m_rivers_lake_centerlines`（scalerank ≤ 8，1556 条、约 221,860 个顶点） | Public Domain（naturalearthdata.com） | base64 + zigzag-delta 编码常量，内嵌于 `src/data/river_data.js` |
 | 冰川与冰盖 | Natural Earth 1:10m `ne_10m_glaciated_areas` + `ne_10m_antarctic_ice_shelves_polys`（2057 个冰面、约 168,644 个顶点、723 个冰原岛峰洞，区分冰川/冰盖与浮冰架） | Public Domain（naturalearthdata.com） | base64 + zigzag-delta 编码常量，内嵌于 `src/data/ice_data.js` |
@@ -41,6 +44,10 @@
 | 朔望与弦月测试时刻 | [NASA GSFC，2001–2100 年月相表](https://eclipse.gsfc.nasa.gov/phase/phases2001.html) | 公开天文时刻，按 UTC 取整到分钟 | 仅用于测试 |
 
 ### 数据编码说明
+
+三个 PDS 产品使用同名标签注明的 16 位有符号数值。火星为大端，月球和水星为小端。重采样只保留高度，均为 2880×1440 格心格网，纬度由南到北、经度从西经 180° 向东，间隔 0.125°。量化步长不代表测量精度。应用不含原始影像、预制法线或漫反射图。原始测量的空隙、插值和配准误差在重采样后仍可能可见，屏幕上的颜色、阴影和更小的细节是渲染近似。
+
+将以上三个标签同路径的二进制高程文件（`.lbl` 换为 `.img`，水星使用大写 `.IMG`）放入独立输入目录，运行 `node scripts/encode-relief.mjs <输入目录> <空输出目录>`。脚本逐块核对原始文件尺寸和 SHA-256，使用与地球相同的差值编码并以 gzip 压缩。常规构建只读仓库中的数值文件。各产品按原始数据集标识引用，项目未获 NASA、USGS 或任务团队背书。
 
 - `coastline_data.js`：Natural Earth 1:10m `ne_10m_land` 原始 Shapefile 陆地面状要素，共 6835 个多边形、约 439,337 个顶点（含 3 个内海/湖泊洞）；坐标量化步长 0.001°（约 111 m），差值经 zigzag-delta + 7-bit varint 后 base64 编码（约 1.20 MB）。跨 180° 经线的多边形在编码阶段按 ±360° 展开，绘制时仅对越界多边形补绘环绕副本。
 - `elevation.js`：由 Mapzen/AWS Terrain Tiles v1.1 z6 terrarium 瓦片（拼接后重采样）生成 0.1°×0.1° 格心格网 3600×1800（`lat=-89.95+i·0.1, lon=-179.95+j·0.1`），`|lat|>85°` 由 ETOPO1 0.25° 补齐；高程范围 -10635 m ～ 7000 m，5 m 量化，zigzag-delta + varint 编码为 `public/data/elevation.bin`（6.93 MB），运行期由 Worker 解码为 `Int16Array`（网站版独立加载，单文件版内嵌）。

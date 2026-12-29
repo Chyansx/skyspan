@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { notices } from './notices.mjs';
+import { RELIEF, decodeHeightGrid } from '../src/data/elevation.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = path => readFileSync(root + path);
@@ -22,11 +23,11 @@ function files(prefix, skip = new Set(), sub = '') {
   return paths.sort();
 }
 
-// 按扩展名检查独立文件。唯一的应用图标与全球格网分别核对，避免新增纹理或模型随包分发。
-const media = /\.(?:svgz?|avif|jpe?g|jfif|png|gif|bmp|ico|tiff?|webp|heic|psd|exr|hdr|dds|ktx2?|basis|obj|stl|ply|gltf|glb|fbx|dae|3ds|usdz?|blend|ttf|otf|woff2?|eot|mp[34]|m4[av]|ogg|flac|wav|aac|webm|mov|bin)$/i;
+// 按扩展名检查独立文件。唯一的应用图标与四份数值格网分别核对，避免新增纹理或模型随包分发。
+const media = /\.(?:svgz?|avif|jpe?g|jfif|png|gif|bmp|ico|tiff?|webp|heic|psd|exr|hdr|dds|ktx2?|basis|obj|stl|ply|gltf|glb|fbx|dae|3ds|usdz?|blend|ttf|otf|woff2?|eot|mp[34]|m4[av]|ogg|flac|wav|aac|webm|mov|bin|img|jp2|cub)$/i;
 const sourceFiles = files('', excluded);
 const site = files('dist/');
-const allowed = ['data/elevation.bin', 'icons/icon.svg'];
+const allowed = ['data/elevation.bin', 'icons/icon.svg', ...Object.values(RELIEF).map(s => s.file)].sort();
 assert.deepEqual(sourceFiles.filter(f => media.test(f)), allowed.map(f => 'public/' + f), '源码中的素材或数据文件有变化');
 assert.deepEqual(site.filter(f => media.test(f)), allowed, '站点中的素材或数据文件有变化');
 for (const file of allowed) assert.ok(read('public/' + file).equals(read('dist/' + file)), file + ' 内容变化');
@@ -59,13 +60,21 @@ for (const [, url] of html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s
 const grid = read('public/data/elevation.bin');
 const embedded = html.match(/id="elevation-data">([A-Za-z0-9+/=]+)<\/script>/)?.[1];
 assert.ok(embedded && Buffer.from(embedded, 'base64').equals(grid), '内嵌格网与源文件不同');
+const relief = {};
+for (const [id,spec] of Object.entries(RELIEF)) {
+  const raw = read('public/'+spec.file);
+  const data = html.match(new RegExp('id="'+id+'-data">([A-Za-z0-9+/=]+)</script>'))?.[1];
+  assert.ok(data && Buffer.from(data,'base64').equals(raw), id + ' 高程数据未正确内嵌');
+  const heights = await decodeHeightGrid(raw,id);
+  relief[id] = { bytes:raw.length, samples:heights.length, sha256:digest(raw) };
+}
 assert.ok(html.includes('data:image/svg+xml;base64,' + read('public/icons/icon.svg').toString('base64')), '缺少应用图标');
 const notice = notices();
 assert.equal(read('dist/NOTICE.txt').toString(), notice, '站点许可说明未更新');
 assert.ok(html.includes(notice.replace(/<\/script/gi, '<\\/script')), '单文件许可说明未更新');
 
 console.log(JSON.stringify({
-  source: { mediaAndData: sourceFiles.filter(f => media.test(f)), elevationBytes: grid.length, sha256: digest(grid) },
+  source: { mediaAndData: sourceFiles.filter(f => media.test(f)), elevationBytes: grid.length, sha256: digest(grid), relief },
   site: { version, precacheCount: entries.length, bytes, gzipBytes, artifacts },
   portable: { bytes: portable.length, sha256: digest(portable), embeddedGrid: true }
 }, null, 2));

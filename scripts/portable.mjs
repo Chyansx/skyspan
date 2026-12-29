@@ -3,6 +3,7 @@ import { build, normalizePath } from 'vite';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { notices } from './notices.mjs';
+import { RELIEF } from '../src/data/elevation.js';
 
 const path = name => fileURLToPath(new URL('../' + name, import.meta.url));
 const factory = normalizePath(path('src/core/workers.js'));
@@ -49,6 +50,8 @@ const html = readFileSync(path('index.html'), 'utf8')
   .replace('</head>', () => '<style>' + css.source + '</style>\n</head>')
   .replace('<script type="module" src="/src/main.js"></script>', () => [
     '<script type="application/octet-stream" id="elevation-data">' + base64('public/data/elevation.bin') + '</script>',
+    ...Object.entries(RELIEF).map(([id,spec]) =>
+      '<script type="application/octet-stream" id="'+id+'-data">' + base64('public/'+spec.file) + '</script>'),
     '<script type="text/plain" id="notices">' + notices().replace(/<\/script/gi, '<\\/script') + '</script>',
     '<script type="module">' + js.code.replace(/<\/script/gi, '<\\/script') + '</script>'
   ].join('\n'));
