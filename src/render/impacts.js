@@ -1,20 +1,12 @@
 // 覆盖物与撞击地形分别生成，月海和亮坑辐射纹不会出现在其他星球。
 import { bodySeed, mulberry32 } from '../core/random.js';
+import { LUNAR_SEAS } from '../data/figures.js';
 
 const W = 2048, H = W / 2;
 const RAD = Math.PI / 180;
 const clamp = x => Math.max(0, Math.min(1, x));
 const ease = x => x*x*(3 - 2*x);
 
-// 东经、北纬、东西和南北方向半径（度）。边缘在着色器里由多尺度噪声细化。
-const SEAS = [
-  [-18,33,19,17], [-41,15,20,20], [-51,1,16,13], [-29,4,14,8],
-  [-16,-20,13,11], [-38,-24,7,8], [-3,14,8,6], [18,27,12,12],
-  [31,8,14,12], [42,-3,10,12], [51,-7,10,10], [35,-15,6,7],
-  [59,17,8,7], [-30,57,11,3], [-11,57,9,4], [0,59,9,2], [11,57,5,3],
-  [-64,-6,4,4], [-10,9,5,6], [7,19,6,4], [-31,-10,8,7], [-24,-14,7,7],
-  [-91,-19,8,8], [147,27,6,6], [164,-26,5,4], [83,3,6,11]
-];
 const LUNAR = [
   [-11.36,-43.3,1.43,1], [-20.1,9.6,1.55,0.8], [-47.5,23.7,0.7,0.96],
   [-9.3,51.6,1.7,0.15], [-14.4,-58.8,3.7,0.18], [-68.5,-5.4,2.9,0.1],
@@ -99,7 +91,7 @@ function* deposits(id) {
   const data = new Uint8Array(W*H*2);
   const stamp = surfaceStamp();
   if (id === 'moon') {
-    for (const [lon,lat,rx,ry] of SEAS) {
+    for (const [lon,lat,rx,ry] of LUNAR_SEAS) {
       stamp(lon,lat,rx,ry,1.28,(i,r) => {
         data[i*2] = Math.max(data[i*2], Math.round(255 * ease(clamp((1.28-r)/.56))));
       });
