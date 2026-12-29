@@ -556,6 +556,7 @@ export class SolarScene {
         } else {
           mesh.rotation.y = rotationAngle(body, jd);
         }
+        rec.atmosphere.quaternion.copy(mesh.quaternion);
       } else {
         const v = ephemeris.positionOf(body, jd);
         root.position.set(v.x, v.y, v.z);

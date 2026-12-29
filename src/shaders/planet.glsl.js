@@ -1,3 +1,4 @@
+import { SOLAR_SURFACE, CORONA } from './sun.glsl.js';
 import { NOISE_GLSL } from './noise.glsl.js';
 import { HEIGHT_FIELD, MEASURED_ROCKS, CRATER_DETAIL } from './relief.glsl.js';
 import { CLOUD_DECKS } from './cloudDecks.glsl.js';
@@ -84,6 +85,7 @@ ${HEIGHT_FIELD}
 ${CRATER_DETAIL}
 ${MEASURED_ROCKS}
 ${CLOUD_DECKS}
+${SOLAR_SURFACE}
 #ifdef RINGED
 ${RING_PROFILE}
 #endif
@@ -98,29 +100,8 @@ void main(){
   vec3 col = uColor;
 
   #if BODY_TYPE == 4
-    // 光球米粒、活动区与黑子群。空间尺度小于像素后减弱噪声以免缩放时闪烁。
-    float life = uTime*0.018;
-    float cells = fbm(108.*p+vec3(life,-life,2.7),3);
-    float grain = smoothstep(0.001,0.010,length(fwidth(p)));
-    float granule = 0.5 + mix(cells,snoise(51.*p+life)*0.22,grain);
-    float field = fbm(5.1*p+vec3(4.,0.,uSeed),5);
-    float convection = fbm(25.*p + 1.2*field,4);
-    float activity = smoothstep(0.04,0.51,field + convection*0.5);
-    float filaments = ridged(16.*p + field*2.5 + convection,4);
-    float temp = clamp(0.50 + granule*0.45 + convection*0.38 - field*0.39,0.,1.);
-    vec3 photosphere = mix(vec3(1.0,0.36,0.065),vec3(1.0,0.88,0.49),temp);
-    float latitude = 1. - smoothstep(0.38,0.76,abs(p.y));
-    float group = fbm(p*6.2 + 4.18,4) + 0.23*convection;
-    float patches = fbm(p*32. + field,4) + 0.15*cells;
-    float spot = smoothstep(0.46,0.65,group) * smoothstep(0.03,0.4,patches+group*0.29) * latitude;
-    float rim = max(dot(n,vdir),0.);
-    float facula = activity * (0.23+0.57*(1.-rim)) * smoothstep(0.51,0.93,filaments);
-    col = photosphere * (0.87+0.19*sqrt(rim)) + vec3(0.1,0.64,0.52)*facula;
-    col = mix(col,vec3(0.61,0.22,0.07),0.76*sqrt(spot));
-    col = mix(col,vec3(0.16,0.057,0.022),smoothstep(0.38,0.73,spot));
-    col.gb *= 0.57 + 0.43*sqrt(rim);
-    col += vec3(0.21,0.18,0.09)*exp(-rim*17.);
-    gl_FragColor = vec4(col, 1.0);
+    col = photosphere(p,clamp(dot(n,vdir),0.,1.),max(length(dFdx(p)),length(dFdy(p))));
+    gl_FragColor = vec4(col, 1.);
   #else
   #if BODY_TYPE == 6
     col = venusian(p,length(fwidth(p)));
@@ -213,41 +194,7 @@ ${SMALL_WORLDS}
 }
 `;
 
-export const GLOW_FRAG = /* glsl */`
-#include <common>
-#include <logdepthbuf_pars_fragment>
-uniform float uTime;
-uniform float uShell;
-varying vec3 vNormalW;
-varying vec3 vToEye;
-${NOISE_GLSL}
-void main(){
-  #include <logdepthbuf_fragment>
-  vec3 n = normalize(vNormalW);
-  vec3 v = normalize(vToEye);
-  float cs = dot(n,v);
-  float alt = max(0.,uShell*sqrt(max(0.,1.-cs*cs))-1.);
-  // 光球外的稀薄日冕。磁场轮廓沿半径展开，近处保留细丝与随时间变化的拱环。
-  vec3 limb = normalize(n - v*cs);
-  vec3 flow = limb + alt*vec3(0.011,-0.018,0.03);
-  float broad = fbm(flow*4.7 + 3.8,3);
-  float feather = fbm(flow*34. + 2.1*broad + 0.026*uTime,3);
-  float ray = 0.79 + 0.32*broad + 0.24*feather;
-  vec3 light = vec3(0.68,0.29,0.094) * exp(-alt*8.6) * ray;
-  light += vec3(0.29,0.175,0.11) * exp(-alt*3.6) * (0.37 + broad*0.31);
-  if (alt < 0.28) {
-    float activity = smoothstep(-0.14,0.37,broad+0.47*feather);
-    vec3 arc = limb * (1. + alt);
-    float plasma = snoise(arc*11.5 + 0.058*uTime + 1.25*alt + 0.093*feather);
-    float hot = exp(-abs(plasma)*23.) + 0.42*exp(-abs(plasma+0.26)*24.);
-    float height = 0.023 + 0.074*activity;
-    float arch = activity * hot * exp(-alt/height) * (1. - smoothstep(0.11,0.24,alt));
-    light += vec3(1.0,0.25,0.035) * arch;
-    light += vec3(1.,0.35,0.042) * exp(-alt*94.) * (0.72+0.51*feather+0.42*activity);
-  }
-  gl_FragColor = vec4(light,1.);
-}
-`;
+export const GLOW_FRAG = CORONA;
 
 // 将行星中心作为原点，避免在片元着色器中直接减两个日心坐标。
 export const RING_VERT = /* glsl */`
