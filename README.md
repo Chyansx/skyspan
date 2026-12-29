@@ -30,7 +30,7 @@ The checks cover the camera’s measured position, coverage on the sphere, discr
 
 ## Key Features
 
-- **Read the scale.** The header shows the current scale, target and short-side span. Drag the scale to zoom. The overview retains Earth as the zoom target. The bright central marker identifies the Sun where the two markers overlap.
+- **Read the scale.** The header shows the current scale, target and short-side span. Drag the scale to zoom. During repeated arrow-key input, the dot marks the destination and a thin line tracks the camera. The overview retains Earth as the zoom target. The bright central marker identifies the Sun where the two markers overlap.
 - **Select a body.** The strip and directory (目录) cover the Sun, eight planets, 23 moons, five dwarf planets, three asteroids and three comets. Select the target name in the header for an orbit diagram, related moons and current values.
 - **Move through time.** Drag the timeline or enter a date from midnight UTC on 1 January 2000 through midnight on 1 January 2100. Step by a day or play in either direction. Six rates range from real time to one year per second. A month and a year represent 30 and 365 days in these controls.
 - **Inspect the ground.** Pan, tilt and toggle terrain, lighting and geography. Tap Earth to pin a probe. Tap its readout to copy coordinates and an estimated elevation or depth. The coordinate display expands to five decimal places as you zoom in.
@@ -54,11 +54,13 @@ The eight planets, Pluto and the Moon use astronomy-engine by default. Developer
 
 ### Earth accuracy
 
-The elevation grid holds 3600 × 1800 samples quantized in 5 m steps. Probes use interpolated heights or static lake levels. If neither a reference level nor a grid cell falls within a lake, only coordinates are available. The displayed 0.08 m/px describes screen sampling for one viewport. It conveys no such accuracy for elevation, buildings or roads.
+The elevation grid holds 3600 × 1800 samples quantized in 5 m steps. Probes use interpolated heights or static lake levels. In ice-covered regions, the grid can report a negative value. It does not measure the height of the ice surface. If neither a reference level nor a grid cell falls within a lake, only coordinates are available. The displayed 0.08 m/px describes screen sampling for one viewport. It conveys no such accuracy for elevation, buildings or roads.
 
 ### Spherical surface
 
 Camera rays determine the footprint on Earth. An offscreen canvas supplies the corresponding texture to a local spherical mesh. Quick movements use a coarse image for coverage, then a worker refines it. Tilt to see the curved horizon. Shading depicts mountain relief on the sphere without displacing mesh vertices to mountain heights.
+
+From orbit, land and water boundaries constrain reflections and city lights. Cloud shadows follow the Sun. At close range, the renderer interpolates broad relief from a fixed geographic grid and samples smaller ridges per pixel. Shore shading follows the lake and island outlines. Ripples and wind-blown snow are simulated and have no effect on probe readings.
 
 ### Asteroid belt
 
@@ -134,7 +136,7 @@ console.log(earth, moon)
 
 ## Performance
 
-The measured site totals 13.34 MiB, or 9.02 MiB with each file gzipped separately. The portable HTML is 15.54 MiB. These figures include the elevation grid and worker code. Actual traffic depends on server compression and caching. Startup generates textures locally and can take longer on low-power GPUs or software rendering. See [measurement methods](./docs/verification.md).
+The measured site totals 13.35 MiB, or 9.03 MiB with each file gzipped separately. The portable HTML is 15.55 MiB. These figures include the elevation grid and worker code. Actual traffic depends on server compression and caching. Startup generates textures locally and can take longer on low-power GPUs or software rendering. The [measurements](./docs/verification.md) include seven terrain views and the extra cost of shading lake water.
 
 ## Security and Privacy
 
