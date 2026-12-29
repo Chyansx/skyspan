@@ -35,6 +35,12 @@
     {"type":"settle"},
     {"type":"wheel","dy":-320,"repeat":6},
     {"type":"settle"},
-    {"type":"check","label":"主动选择太阳时保持日心近限","expr":"(()=>{const a=__solarApp;return a.focusId==='sun'&&Math.abs(a.cam.distance-939195000)<0.001&&!a.earthBlend})()","expect":true}
+    {"type":"check","label":"主动选择太阳时保持日心近限","expr":"(()=>{const a=__solarApp;return a.focusId==='sun'&&Math.abs(a.cam.distance-939195000)<0.001&&!a.earthBlend})()","expect":true},
+    {"type":"eval","expr":"document.getElementById('scale-range').focus()","print":false},
+    {"type":"key","key":"ArrowUp","code":"ArrowUp","vk":38},
+    {"type":"wait","expr":"__solarApp.cam.distance>939195000"},
+    {"type":"key","key":"ArrowUp","code":"ArrowUp","vk":38},
+    {"type":"settle"},
+    {"type":"check","label":"镜头还在移动时继续按方向键，累积两步并抵达标尺目标","expr":"(()=>{const a=__solarApp,r=a.zoomLimits(),d=r.max*Math.pow(r.min/r.max,0.98);return document.getElementById('scale-range').valueAsNumber===9800 && Math.abs(a.cam.distance-d)<0.001})()","expect":true}
   ]
 }

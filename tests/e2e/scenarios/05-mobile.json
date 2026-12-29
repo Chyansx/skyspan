@@ -20,7 +20,7 @@
     {"type":"eval","expr":"window.__scaleBox=document.getElementById('scale-range').getBoundingClientRect().toJSON()","print":false},
     {"type":"touch","frames":[[[207,617]],[[226,617]],[[249,617]],[[274,617]],[[298,617]],[[322,617]],[[339,617]]]},
     {"type":"settle"},
-    {"type":"check","label":"拖动尺度尺进入地表，刻度位置和全长不随地图工具跳动","expr":"__solarApp.surfBlend===1&&__solarApp.surf.zoom===220000&&['x','y','width','height'].every(k=>Math.abs(__scaleBox[k]-document.getElementById('scale-range').getBoundingClientRect()[k])<0.1)","expect":true},
+    {"type":"check","label":"拖动横向标尺抵达地表，位置和全长不随地图工具跳动","expr":"__solarApp.surfBlend===1&&__solarApp.surf.zoom===220000&&document.getElementById('scale-range').valueAsNumber===10000&&['x','y','width','height'].every(k=>Math.abs(__scaleBox[k]-document.getElementById('scale-range').getBoundingClientRect()[k])<0.1)","expect":true},
     {"type":"tap","selector":"#exit-surface"},
     {"type":"settle"},
     {"type":"eval","expr":"(()=>{const a=__solarApp,states=window.__landing=[];function frame(){if(a.surfBlend>0)states.push(a.surfBlend);if(a.surfBlend<1)requestAnimationFrame(frame)}frame()})()","print":false},

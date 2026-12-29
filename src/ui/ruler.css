@@ -1,34 +1,43 @@
-/* 相机距离按对数分布。指针追随镜头，原生滑块负责触控与键盘输入。 */
+/* 刻度与相机共用对数位置。只在操纵滑块时显示目标和相机之间的差距。 */
 #zoom-tools {
   position: absolute; z-index: 3; left: calc(var(--left) - 8px);
   top: calc(var(--header-y) + 58px); bottom: calc(var(--bottom) + 76px);
-  flex-direction: column; justify-content: center; gap: 12px;
+  flex-direction: column; justify-content: center; gap: 14px;
 }
 #scale-progress {
   position: relative; width: 40px; height: min(52dvh, 530px); min-height: 0;
   color: var(--dim); text-shadow: 0 1px 5px black;
+  --rule: rgb(197 211 224 / 49%);
+  --minor: rgb(197 211 224 / 42%);
+  --major: rgb(221 230 241 / 73%);
 }
 #scale-ticks { position: absolute; inset: 0; pointer-events: none }
 #scale-ticks::before {
-  content: ''; position: absolute; inset: 0 auto 0 19px; width: 1px; background: var(--stroke-2);
+  content: ''; position: absolute; inset: 0 auto 0 19px; width: 1px; background: var(--rule);
 }
-#scale-ticks i, #scale-thumb {
-  position: absolute; top: var(--at); left: 16px; width: 4px; height: 1px; background: #c4d1df7a;
+#scale-ticks i, #scale-thumb, #scale-progress.seeking #scale-ticks::after {
+  position: absolute; top: var(--at); left: 16px; width: 4px; height: 1px; background: var(--minor);
   pointer-events: none;
 }
-#scale-ticks .major { width: 10px; left: 10px; background: #d1d9e5c9 }
+#scale-ticks .major { width: 8px; left: 12px; background: var(--major) }
+#scale-ticks .landmark { width: 14px; left: 10px; background: var(--dim) }
+#scale-progress.seeking #scale-ticks::after {
+  content: ''; top: var(--camera); width: 19px; left: 8px; height: 2px; background: var(--accent-2);
+  opacity: .65;
+}
 #scale-thumb {
   top: var(--pos); width: 22px; left: 5px; height: 2px;
-  background: var(--accent); box-shadow: 0 0 6px #0008;
+  background: var(--accent); box-shadow: 0 0 5px #0009;
 }
 #scale-thumb::after {
   content: ''; position: absolute; top: -3px; right: -2px;
   width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #11151b;
 }
-#scale-marks { position: absolute; inset: 0 auto 0 0; width: 122px }
+#scale-progress.dragging #scale-thumb::after { transform: scale(1.23) }
+#scale-marks { position: absolute; inset: 0 auto 0 0; width: 124px; pointer-events: none }
 #scale-marks button {
-  position: absolute; top: var(--at); transform: translateY(-50%); left: 36px;
-  width: max-content; min-width: 0; height: 34px; padding: 0 5px; font: 13px var(--sans);
+  position: absolute; top: var(--at); translate: 0 -50%; left: 36px; pointer-events: auto;
+  width: max-content; min-width: 0; height: clamp(27px,4dvh,34px); padding: 0 5px; font: 13px var(--sans);
   color: inherit; text-shadow: inherit;
 }
 #scale-marks button:hover,#scale-marks button:focus-visible { color: var(--accent) }
@@ -42,16 +51,15 @@
 #scale-range::-moz-range-thumb { width: 10px; height: 10px; border: 0; background: transparent }
 #scale-value {
   display: none; position: absolute; top: var(--pos); transform: translateY(-50%);
-  left: 38px; width: max-content; padding: 6px 10px; background: var(--float);
+  left: 128px; width: max-content; padding: 6px 10px; background: var(--float);
   color: var(--accent-2); white-space: nowrap; font: 12px/1.5 var(--mono); border-radius: 4px; pointer-events: none;
 }
-#scale-range:is(:focus-visible,:active) ~ #scale-value { display: block }
+#scale-progress.dragging #scale-value,#scale-range:is(:focus-visible,:active) ~ #scale-value { display: block }
 @media (hover:hover) { #scale-range:hover ~ #scale-value { display: block } }
 #zoom-tools .icon-btn::after { left: 100%; bottom: auto }
 @media (min-width:961px) and (min-height:541px) and (max-height:650px) {
-  #scale-marks button { font-size: 12px; height: 27px }
-  #scale-marks button:nth-child(2),#scale-marks button:nth-child(6):not(:last-child) { display: none }
-  #zoom-tools { gap: 6px }
+  #scale-marks button { font-size: 12px }
+  #zoom-tools { gap: 7px }
 }
 @media (max-width:960px) and (min-height:541px), (max-width:960px) and (orientation:portrait) {
   #zoom-tools {
@@ -60,24 +68,29 @@
     gap: 4px;
   }
   #scale-progress { flex: 1; max-width: 510px; width: auto; height: 36px }
-  #scale-marks { display: none }
-  #scale-ticks::before { inset: 18px 0 auto; height: 1px; width: 100% }
-  #scale-ticks i { top: 15px; left: var(--at); width: 1px; height: 4px }
-  #scale-ticks .major { top: 11px; width: 1px; height: 8px }
-  #scale-thumb { top: 8px; width: 2px; height: 16px; left: var(--pos) }
-  #scale-thumb::after { top: 9px; right: -3px }
+  #scale-marks { inset: 0; width: auto }
+  #scale-marks span {
+    position: absolute; top: 19px; left: var(--at); transform: translateX(-50%);
+    font-size: 11px; line-height: 15px; color: var(--dim); white-space: nowrap;
+  }
+  #scale-ticks::before { inset: 12px 0 auto; height: 1px; width: 100% }
+  #scale-ticks :is(i,.major,.landmark) { top: 9px; left: var(--at); width: 1px; height: 4px }
+  #scale-ticks .major { top: 6px; width: 1px; height: 7px }
+  #scale-ticks .landmark { top: 4px; width: 1px; height: 11px }
+  #scale-progress.seeking #scale-ticks::after { top: 2px; width: 2px; height: 13px; left: var(--camera) }
+  #scale-thumb { top: 0; width: 2px; height: 13px; left: var(--pos) }
+  #scale-thumb::after { top: 8px; right: -3px }
   #scale-range { inset: 0 auto 0 -5px; width: calc(100% + 10px); height: 36px; writing-mode: horizontal-tb; cursor: ew-resize }
-  #scale-value { top: auto; bottom: 100%; left: clamp(40px,var(--pos),100% - 40px); transform: translateX(-50%) }
+  #scale-value { top: auto; bottom: calc(100% + 5px); left: clamp(46px,var(--pos),100% - 46px); transform: translateX(-50%) }
   #zoom-tools .icon-btn::after { left: auto; bottom: 100% }
   #zoom-tools #zoom-out::after { left: 0 }
   #zoom-tools #zoom-in::after { right: 0 }
   .off-uiLevels #zoom-tools { left: 50%; right: auto; transform: translateX(-50%) }
 }
-/* 手机横屏保留连续缩放，短边的行星画面不叠加工具条。 */
+/* 横屏的刻度和地理信息共用左侧空间，操作时读数在中间空隙出现。 */
 @media (max-height:540px) and (orientation:landscape) {
-  #zoom-tools {
-    top: 57px; right: auto; bottom: calc(var(--bottom) + var(--rail-h) + 5px); gap: 0;
-  }
+  #zoom-tools { top: 57px; right: auto; bottom: calc(var(--bottom) + var(--rail-h) + 5px); gap: 0 }
   #scale-progress { flex: 1; max-height: 220px }
   #scale-marks { display: none }
+  #scale-value { top: 50%; left: 43px }
 }

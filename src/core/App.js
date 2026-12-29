@@ -1431,7 +1431,7 @@ export class App {
       // 盘面超出默认取景范围时只给界面边缘加深底色，不影响场景、照片和分享参数。
       closeUp: !surface && !!body && 2 * body.radius * innerWidth > fov * portraitDiameter(body, this.frame),
       geo, solar,
-      metres, range: this.focusId === 'earth' ? EARTH_RANGE : this.zoomLimits(),
+      metres, zoomTarget: this.cam.distTarget, range: this.focusId === 'earth' ? EARTH_RANGE : this.zoomLimits(),
       frame: this.frame, body,
       surface
     });

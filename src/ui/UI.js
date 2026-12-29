@@ -695,7 +695,7 @@ export class UI {
 
   // ---------- HUD ----------
   /** 写 HUD 并缓存上次值：仅在文本/进度变化时触碰 DOM（每帧调用也几乎零开销） */
-  setHUD({ level, fov, target, geo, solar, metres, range, frame, body, surface, closeUp }) {
+  setHUD({ level, fov, target, geo, solar, metres, zoomTarget, range, frame, body, surface, closeUp }) {
     const c = this._hud || (this._hud = {});
     const geoText = geo || '';
     if (c.level !== level) { c.level = level; el('h-level').textContent = level; }
@@ -707,7 +707,7 @@ export class UI {
       el('h-loc').textContent = geoText;
       el('h-geo-cell').classList.toggle('hide', !geoText);
     }
-    this.ruler.update(body, frame, metres, range);
+    this.ruler.update(body, frame, metres, range, zoomTarget);
     if (c.closeUp !== closeUp) {
       c.closeUp = closeUp;
       el('ui-root').classList.toggle('close-up', closeUp);
