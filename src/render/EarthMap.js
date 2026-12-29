@@ -743,7 +743,7 @@ export class EarthMap {
         this.drawLandmass(ctx, land, off, z);
       }
     }
-    // 内陆湖泊：轮廓高亮 + 水面覆盖，避免被陆地填色淹没
+    // 地形补丁已经绘制水面。纯矢量模式才需要在陆地填色上补画湖面。
     const elevOn = this.layer('elevation');
     const hiDetail = elevOn && z >= COAST_DETAIL_ZOOM;
     for (const lake of getLakePolygons()) {
@@ -766,8 +766,10 @@ export class EarthMap {
           }
           ctx.closePath();
         }
-        ctx.fillStyle = elevOn ? 'rgba(26,74,104,0.55)' : 'rgba(22,66,96,0.92)';
-        ctx.fill('evenodd');
+        if (!elevOn) {
+          ctx.fillStyle = 'rgba(22,66,96,0.92)';
+          ctx.fill('evenodd');
+        }
         ctx.lineWidth = hiDetail ? 0.8 : (z < 10 ? 0.9 : 1.3);
         ctx.strokeStyle = hiDetail ? 'rgba(130,186,222,0.42)' : 'rgba(120,190,230,0.72)';
         ctx.stroke();

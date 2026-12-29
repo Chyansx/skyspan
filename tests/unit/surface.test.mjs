@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { EARTH_R, SHELL, EarthDetail, earthFrame, surfaceWindow, coversFootprint } from '../../src/render/EarthDetail.js';
 import { createPatchJob, stepPatchJob } from '../../src/render/patchCore.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG, decodeElevBytes } from '../../src/data/elevation.js';
-import { setElevGrid, elevationAt, elevationLabel, realElevation, localRelief, landElevation, oceanDepth, landFineDetail, seafloorDetail } from '../../src/core/terrain.js';
+import { setElevGrid, elevationAt, elevationLabel, elevationColor, realElevation, localRelief, landElevation, oceanDepth, landFineDetail, seafloorDetail } from '../../src/core/terrain.js';
 
 const footprint = (lat, lon, alt, aspect, tilt = 0, heading = 0) => {
   const st = {lat, lon, alt, aspect, tilt, heading, h: 900, w: 900*aspect};
@@ -149,7 +149,12 @@ test('高倍地形缓存锚定地理坐标，跨窗口平移和逐行恢复不�
         const base = land ? landElevation(u,v) : oceanDepth(u,v);
         const detail = land ? landFineDetail(u,v,base,step*111320) : seafloorDetail(u,v,base,step*111320);
         const ref = base + detail * (a.types[i] === 3 ? 0.28 : 1);
-        assert.ok(Math.abs(a.hs[i]-ref) < 0.02);
+        if (land) assert.ok(Math.abs(a.hs[i]-ref) < 0.02);
+        else {
+          // 贴近水面时海底只保留能影响设色的频带。
+          const rgb = elevationColor(ref,false);
+          assert.ok(elevationColor(a.hs[i],false).every((v,k) => Math.abs(v-rgb[k]) <= 1));
+        }
       }
     }
   }
@@ -184,6 +189,41 @@ test('湖面按水体取值，岛屿在地表纹理与射线读数中均为陆�
   setElevGrid(new Int16Array(ELEV_W*ELEV_H).fill(120));
   assert.equal(elevationAt(-79.4,44.44).elevation,120,'替换格网时应清空湖面估值缓存');
   assert.equal(elevationAt(-79.3,43.59).elevation,74,'已知湖面不受周围格网高度影响');
+});
+
+test('水面反光随球面移动，日界线两侧相接，岸色分帧计算与整幅一致', () => {
+  setElevGrid(decodeElevBytes(readFileSync(new URL('../../public/data/elevation.bin',import.meta.url))));
+  const near = { zoom:220000, pxPerRad:6e7, w:240, h:160, q:1 };
+  for (const [lon,lat,type] of [[107.9,53.2,2],[180,20,0]]) {
+    const a = createPatchJob({...near,lon,lat});
+    const step = near.w / (a.pw * near.pxPerRad) * 180/Math.PI;
+    const shift = 17;
+    const b = createPatchJob({...near,lon:(lon === 180 ? -180 : lon)+shift*step,lat});
+    stepPatchJob(a,Infinity);
+    stepPatchJob(b,Infinity);
+    assert.ok(a.types.every(t => t === type));
+    const shades = new Set();
+    for (let y = 0; y < a.ph; y++) {
+      for (let x = shift; x < a.pw; x++) {
+        const i = 4*(y*a.pw + x)+1;
+        const green = a.img.data[i];
+        shades.add(green);
+        assert.ok(Math.abs(green-b.img.data[i-shift*4]) <= 1);
+      }
+    }
+    assert.ok(shades.size > 32);
+    if (type === 2) {
+      assert.ok(a.hs.every(h => h === 0));
+      assert.equal(elevationAt(lon,lat).elevation,456);
+    }
+  }
+  const shore = { ...near, lon:107.63, lat:53.28, pxPerRad:48000, zoom:240 };
+  const a = createPatchJob(shore), b = createPatchJob(shore);
+  assert.ok(a.types.includes(1) && a.types.includes(2));
+  stepPatchJob(a, Infinity);
+  let rows = 0;
+  while (!stepPatchJob(b,0)) assert.ok(++rows <= b.ph*2);
+  assert.deepEqual(a.img.data,b.img.data);
 });
 
 test('格陵兰冰盖图层可独立关闭，关闭后保留地形设色', () => {

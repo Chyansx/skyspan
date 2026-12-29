@@ -5,12 +5,20 @@ import { getLandPolygons, getIcePolygons, getLakePolygons } from '../data/coastl
 import { elevationColorLUT, realElevation, createReliefSampler } from '../core/terrain.js';
 import { ELEV_DEG } from '../data/elevation.js';
 import { rasterTypes } from './raster.js';
+import { DEG, EARTH_RADIUS } from '../data/constants.js';
+import { createWaterLight, createShore } from './water.js';
 
 export const PATCH_MAX_PX = 1800000;
 
 // 雪面同时接收坡度着色与积雪色。高光柔和压缩，保留亮面起伏。
 function tone(v) {
   return v < 196 ? v : 196 + 59*(v-196)/(v-137);
+}
+
+const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
+function smooth(a, b, v) {
+  const t = clamp01((v-a)/(b-a));
+  return t*t*(3-2*t);
 }
 
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -41,9 +49,20 @@ export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q, ice = true }
   const hs = new Float32Array(pw * ph);
   const latStep = h/(ph*s);
   const coarse = (q < 0.99 && !near) || latStep >= ELEV_DEG;
-  const relief = coarse ? null : createReliefSampler(latStep, lon - w/(2*s));
+  // 贴近水面后只用海底低频水深设色，光影细节由表面波纹接替。
+  const closeWater = 1 - smooth(0.5, 65, latStep * 111320);
+  const relief = coarse ? null : createReliefSampler(latStep, lon - w/(2*s), closeWater < 1);
+  const water = types.includes(0) || types.includes(2);
+  const shore = water && createShore(types, pw, ph);
+  const light = water && createWaterLight(latStep*111320);
+  const columns = water && new Float64Array(2*pw);
+  if (water) for (let x = 0; x < pw; x++) {
+    const a = (lon + (x + 0.5 - pw/2)*w/(pw*s))*DEG;
+    columns[2*x] = Math.cos(a);
+    columns[2*x+1] = Math.sin(a);
+  }
   return {
-    lon, lat, zoom, pxPerRad, w, h, q, near, pw, ph, types, hs, relief,
+    lon, lat, zoom, pxPerRad, w, h, q, near, pw, ph, types, hs, relief, shore, light, columns, closeWater,
     img: { data: new Uint8ClampedArray(pw * ph * 4), width: pw, height: ph },
     phase: 0, row: 0, t0
   };
@@ -55,8 +74,6 @@ export function stepPatchJob(j, budgetMs = 7) {
   const t0 = pnow();
   const pw = j.pw, ph = j.ph, types = j.types, hs = j.hs, d = j.img.data;
   const s = j.pxPerRad * Math.PI / 180;
-  const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-  const smooth = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
   const camLon = j.lon, camLat = j.lat;
   const lonStep = j.w/(pw*s), latStep = j.h/(ph*s);
 
@@ -66,6 +83,7 @@ export function stepPatchJob(j, budgetMs = 7) {
       const y = j.row;
       const lat = camLat - (y + 0.5 - ph/2)*latStep;
       const laOk = Math.max(-89.99, Math.min(89.99, lat));
+      if (j.shore) j.shore(y, Math.cos(lat*DEG), 1);
       const base = y * pw;
       for (let x = 0; x < pw; x++) {
         // 使用未折返的经度排列缓存列。高程按 360° 取模，细节按单位球方向取样。
@@ -90,13 +108,16 @@ export function stepPatchJob(j, budgetMs = 7) {
   if (j.phase === 1) {
     const lut = elevationColorLUT();
     const landLut = lut.land, seaLut = lut.sea;
-    const LAKE_R = 51, LAKE_G = 131, LAKE_B = 202;
+    const latMpp = latStep * 111320;
+    const shoreScale = Math.max(1, Math.min(23, 2100/latMpp)) * 8;
+    const { closeWater } = j;
     while (j.row < ph) {
-      const y = j.row;
+      const y = ph-1-j.row;
       const lat = camLat - (y + 0.5 - ph/2)*latStep;
-      const laRad = lat * Math.PI / 180;
-      const rowMpp = lonStep * 111320 * Math.max(0.02, Math.cos(laRad));
-      const latMpp = latStep * 111320;
+      const cosLat = Math.cos(lat*DEG);
+      const rowMpp = lonStep * 111320 * Math.max(0.02, cosLat);
+      const distance = j.shore && j.shore(y, cosLat, -1);
+      const radius = EARTH_RADIUS * cosLat, north = EARTH_RADIUS * Math.sin(lat*DEG);
       const exaggeration = 1.45 + 3.25 * Math.min(1, latMpp / 1600);
       const polar = Math.max(0, Math.min(1, (Math.abs(lat) - 66) / 12));
       const absLat = Math.abs(lat);
@@ -116,8 +137,20 @@ export function stepPatchJob(j, budgetMs = 7) {
         const gx = (xr - xl) / (2 * rowMpp);
         const gy = (yd - yu) / (2 * latMpp);
         const slope = Math.sqrt(gx * gx + gy * gy);
-        if (tp === 2) {
-          cr = LAKE_R; cg = LAKE_G; cb = LAKE_B;
+        if (tp === 0 || tp === 2) {
+          if (tp === 2) {
+            cr = 20; cg = 79; cb = 114;
+          } else {
+            const sc = seaLut[h >= 0 ? 0 : h <= -12000 ? 12000 : (-h) | 0];
+            cr = (sc >> 16) & 255; cg = (sc >> 8) & 255; cb = sc & 255;
+            const seafloor = (gx * 0.72 + gy * 0.55) * exaggeration * 0.55;
+            shade = 1 + Math.max(-0.24,Math.min(0.24,seafloor)) * (1 - closeWater);
+          }
+          const glow = j.light(radius*j.columns[2*x], north, radius*j.columns[2*x+1]);
+          const edge = distance ? 1-smooth(0, shoreScale, distance[base+x]) : 0;
+          cr += glow*0.94 + edge*30 + closeWater*6;
+          cg += glow + edge*55 + closeWater*18;
+          cb += glow*0.95 + edge*38 + closeWater*20;
         } else if (tp === 3 || tp === 4) {
           const curv = (xl + xr + yu + yd - 4 * h) / (4 * rowMpp);
           const sun = clamp01(0.5 + (gx + gy) * 1.8 + curv * 0.95);
@@ -182,11 +215,6 @@ export function stepPatchJob(j, budgetMs = 7) {
             const w = polar * 0.88;
             cr += (238 - cr) * w; cg += (243 - cg) * w; cb += (250 - cb) * w;
           }
-        } else {
-          const sc = seaLut[h >= 0 ? 0 : h <= -12000 ? 12000 : (-h) | 0];
-          cr = (sc >> 16) & 255; cg = (sc >> 8) & 255; cb = sc & 255;
-          // 海底地形阴影：极弱的方向光照，保留水深设色为主
-          shade = Math.max(0.76, Math.min(1.24, 1 + (gx * 0.72 + gy * 0.55) * exaggeration * 0.55));
         }
         d[i] = tone(cr * shade);
         d[i + 1] = tone(cg * shade);

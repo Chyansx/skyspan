@@ -97,7 +97,7 @@ function noisePlane(key, u, v) {
   const c = hash((key + 668265263) | 0), d = hash((key + 1043026656) | 0);
   return (a + (b-a)*u)*(1-v) + (c + (d-c)*u)*v;
 }
-function noise3(x,y,z) {
+export function noise3(x,y,z) {
   const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
   const u = fade(x-i), v = fade(y-j), w = fade(z-k);
   const key = (Math.imul(i,374761393) + Math.imul(j,668265263) + Math.imul(k,1442695041)) | 0;
@@ -343,7 +343,7 @@ export function seafloorDetail(lon, lat, base, mpp) {
 
 // 绘图专用。低频格距取 0.1° 格网的二等分，世界坐标固定，移动窗口不改变取样点。
 // 每种地表只缓存两条格点行。海岸与冰缘分别取样，不会把湖岸的山坡插值到水面。
-export function createReliefSampler(latStep, firstLon) {
+export function createReliefSampler(latStep, firstLon, seafloor = true) {
   const mpp = latStep * 111320;
   const bands = reliefBands(mpp);
   const spacing = ELEV_DEG * 2 ** Math.floor(Math.log2(Math.min(1/16, 12*latStep / ELEV_DEG)));
@@ -380,10 +380,11 @@ export function createReliefSampler(latStep, firstLon) {
     const a = point(bottom,x,y,type), b = point(bottom,x+1,y,type);
     const c = point(top,x,y+1,type), d = point(top,x+1,y+1,type);
     const wa = (1-u)*(1-v), wb = u*(1-v), wc = (1-u)*v, wd = u*v;
+    const height = a.height*wa + b.height*wb + c.height*wc + d.height*wd;
+    if (type === 0 && !seafloor) return height;
     shape.amplitude = a.amplitude*wa + b.amplitude*wb + c.amplitude*wc + d.amplitude*wd;
     shape.ridge = a.ridge*wa + b.ridge*wb + c.ridge*wc + d.ridge*wd;
     shape.weight = a.weight*wa + b.weight*wb + c.weight*wc + d.weight*wd;
-    const height = a.height*wa + b.height*wb + c.height*wc + d.height*wd;
     return height + surfaceRelief(lon,lat,bands,shape,split);
   };
 }
