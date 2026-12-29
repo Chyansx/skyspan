@@ -29,6 +29,22 @@ void main(){
 }
 `;
 
+// 光线穿过环平面时与观察者使用同一份预乘颜色、垂直不透明度和纹理过滤。
+const RING_PROFILE = /* glsl */`
+uniform sampler2D uRing;
+uniform vec2 uRadii;
+uniform vec2 uAxes;
+vec4 sampleRing(float r) {
+  float x = (r-uRadii.x)/(uRadii.y-uRadii.x);
+  vec4 ring = texture2D(uRing,vec2(x,0.5));
+  float px = max(1.e-5,0.5*fwidth(x));
+  return ring * smoothstep(-px,px,min(x,1.-x));
+}
+float ringOpacity(float a, float cosAngle) {
+  return 1.-pow(max(0.,1.-a),1./max(0.18,abs(cosAngle)));
+}
+`;
+
 // 按类型独立编译，地球首屏无需编译太阳、岩石、气态巨行星等其它分支。
 export const PLANET_FRAG = /* glsl */`
 #include <common>
@@ -50,6 +66,9 @@ varying vec3 vPosL;
 varying vec3 vToEye;
 ${NOISE_GLSL}
 ${BUMP}
+#ifdef RINGED
+${RING_PROFILE}
+#endif
 
 void main(){
   #include <logdepthbuf_fragment>
@@ -249,15 +268,15 @@ ${SMALL_WORLDS}
     float terrain = pow(max(0.,dot(litNormal,l)),0.56);
     light = 0.023 + smoothstep(-0.015,0.06,ndl) * (0.24*day+0.9*terrain);
   #endif
-  #if BODY_TYPE == 1
-    // 太阳光线与环平面相交处决定土星本体上的环影。
-    if (uId == 6. && abs(dot(l,uPole)) > 0.001) {
-      float t = -dot(n,uPole) / dot(l,uPole);
-      float x = (length(n + t*l) - 1.24) / 1.03;
-      float occult = smoothstep(0.08,0.26,x) * (1. - smoothstep(0.83,0.93,x));
-      occult *= smoothstep(0.008,0.023,abs(x-0.585));
-      if (t > 0.) light *= 1. - 0.54*occult;
-    }
+  #ifdef RINGED
+    // 从扁球面的法线还原位置。每条向日光线与赤道平面相交，斜入射穿过更厚的环层。
+    float elev = dot(l,uPole);
+    vec3 surface = n*uAxes.x*uAxes.x + uPole*dot(n,uPole)*(uAxes.y*uAxes.y-uAxes.x*uAxes.x);
+    surface /= sqrt(dot(surface,n));
+    float t = -dot(surface,uPole)*sign(elev)/max(0.0001,abs(elev));
+    float alpha = sampleRing(length(surface + t*l)).a;
+    float occult = ringOpacity(alpha,elev)*smoothstep(0.,0.004,abs(elev))*step(0.,t);
+    light *= 1. - 0.72*occult;
   #endif
   col *= light * (0.81 + 0.19 * sqrt(mu));
   col += pow(1. - mu, 3.0) * uAtmo * (0.09 + 0.9*day);
@@ -307,73 +326,54 @@ void main(){
 }
 `;
 
-// 行星环：径向真实结构（C/B/A 环 + 卡西尼缝 + 恩克缝）+ 受光/背光 + 行星本影（土星环影）
+// 将行星中心作为原点，避免在片元着色器中直接减两个日心坐标。
 export const RING_VERT = /* glsl */`
 #include <common>
 #include <logdepthbuf_pars_vertex>
-varying vec3 vPosL;
 varying vec3 vRelative;
+varying vec3 vToEye;
 void main(){
-  vPosL = position;
   vRelative = mat3(modelMatrix) * position;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
+  vec4 mv = modelViewMatrix * vec4(position,1.);
+  vToEye = -mv.xyz * mat3(viewMatrix);
+  gl_Position = projectionMatrix * mv;
   #include <logdepthbuf_vertex>
 }
 `;
 export const RING_FRAG = /* glsl */`
 #include <common>
 #include <logdepthbuf_pars_fragment>
-uniform vec3 uColor;
-uniform vec3 uColor2;
-uniform float uInner;
-uniform float uOuter;
-uniform float uKind;
 uniform vec3 uSunDir;
+uniform vec3 uPole;
 uniform float uPlanetR;
-varying vec3 vPosL;
 varying vec3 vRelative;
+varying vec3 vToEye;
+${RING_PROFILE}
+
+// 将遮光的扁球和光线一起缩放到单位球空间后求最近点。
+vec3 spherical(vec3 v) {
+  return v/uAxes.x + uPole*dot(v,uPole)*(1./uAxes.y-1./uAxes.x);
+}
 void main(){
   #include <logdepthbuf_fragment>
-  float r = length(vPosL.xy);
-  float t = (r - uInner) / (uOuter - uInner);
-  if(t < 0.0 || t > 1.0) discard;
-  float fine = 0.5 + 0.45*sin(t*520.0 + sin(t*137.0)*2.0) / (1.0 + 220. * fwidth(t));
-  float bands = 0.52 + 0.34*sin(t*63.0 + sin(t*17.0)*1.6) + 0.14*cos(t*199.);
-  float a; vec3 col;
-  if(uKind > 0.5){
-    // 土星：0–0.22 C 环（暗）、0.22–0.575 B 环（最亮）、0.575–0.60 卡西尼缝、0.60–0.90 A 环（含 0.855 恩克缝）、0.965 F 环
-    float cRing = smoothstep(0.0, 0.03, t) * (1.0 - smoothstep(0.20, 0.235, t));
-    float bRing = smoothstep(0.215, 0.255, t) * (1.0 - smoothstep(0.555, 0.578, t));
-    float aRing = smoothstep(0.578, 0.605, t) * (1.0 - smoothstep(0.90, 0.925, t));
-    a = cRing*0.22*(0.45 + 0.55*bands)
-      + bRing*(0.56 + 0.38*bands)*(0.74 + 0.26*fine)
-      + aRing*(0.56 + 0.30*bands)*(0.80 + 0.20*fine);
-    a *= 1.0 - 0.94*(1.0 - smoothstep(0.0, 0.026, abs(t - 0.585)));
-    a *= 1.0 - 0.80*(1.0 - smoothstep(0.0, 0.010, abs(t - 0.855)));
-    a += 0.34*(1.0 - smoothstep(0.0, 0.005, abs(t - 0.968)));
-    vec3 bright = mix(uColor2, uColor, clamp(bRing*0.52 + bands*0.36, 0.0, 1.0));
-    col = bright * (0.80 + 0.34*bands) * (0.90 + 0.12*fine);
-    // 环边缘与薄环略透明
-    a *= smoothstep(0.0, 0.015, t) * (1.0 - smoothstep(0.985, 1.0, t));
-  } else {
-    // 天王星等窄暗环
-    float px = max(fwidth(t),0.004);
-    float rings = 0.;
-    for (int i=0;i<7;i++) {
-      float f = float(i);
-      float center = 0.095 + 0.133*f + 0.05*sin(f*2.27);
-      float width = (i == 6 ? 0.028 : 0.013);
-      rings += (1.-smoothstep(0.,width + px,abs(t-center))) * width/(width+0.45*px);
-    }
-    a = 0.024 + 0.88*rings;
-    col = mix(uColor, uColor2, bands*0.6) * 0.77;
-  }
-  // 行星本影：环点落在行星背光圆柱内时压暗（晨昏线附近半影过渡）
-  float tSun = dot(-vRelative, uSunDir);
-  float d = length(vRelative + uSunDir * tSun) / uPlanetR;
-  float shadow = step(0., tSun) * (1. - smoothstep(0.97,1.03,d));
-  col *= mix(1., 0.09, shadow);
-  gl_FragColor = vec4(col, clamp(a, 0., 1.));
+  vec3 q = vRelative / uPlanetR;
+  vec4 ring = sampleRing(length(q));
+  vec3 pos = spherical(q);
+  vec3 sun = normalize(spherical(uSunDir));
+  float d = length(pos + sun*max(0.,-dot(pos,sun)));
+  float penumbra = 0.002 + fwidth(d)*0.61;
+  float light = smoothstep(1.-penumbra,1.+penumbra,d);
+
+  float incoming = dot(uSunDir,uPole);
+  float view = dot(normalize(vToEye),uPole);
+  float face = smoothstep(-.015,.015,incoming*view);
+  float a = ringOpacity(ring.a, view);
+  // 背光侧稀疏的冰粒透光更强，致密的 B 环较暗。行星本影内保留少量反照光。
+  float backlight = .96 - .33*ring.a;
+  float diffuse = (.78+.22*sqrt(abs(incoming))) * mix(backlight,1.025,face);
+  vec3 rgb = ring.rgb/max(.004,ring.a);
+  rgb *= mix(vec3(.085,.071,.062),vec3(diffuse),light);
+  gl_FragColor = vec4(rgb,a);
 }
 `;
 

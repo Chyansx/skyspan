@@ -1,6 +1,6 @@
 import { SphereGeometry, Vector3 } from 'three';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
-import { FIGURES } from '../data/figures.js';
+import { FIGURES, GIANT_AXES } from '../data/figures.js';
 
 const noise = new ImprovedNoise();
 const bell = x => Math.exp(-x*x);
@@ -60,6 +60,11 @@ export function figureOutline(body) {
 
 export function bodyGeometry(body) {
   const axes = FIGURES[body.id];
+  if (GIANT_AXES[body.id]) {
+    const [a,b] = GIANT_AXES[body.id];
+    const km = body.radius/1000;
+    return new SphereGeometry(1, 224, 112).scale(a/km,b/km,a/km);
+  }
   const large = body.type === 'planet' || body.id === 'sun' || body.id === 'moon';
   const cols = body.type === 'comet' ? 192 : large ? 160 : axes ? 128 : 96;
   const geo = new SphereGeometry(1, cols, cols/2);

@@ -4,6 +4,7 @@ import { LEVELS, MIN_HEIGHT, ENTER_HEIGHT, EXIT_HEIGHT, SURFACE_RADIUS, EARTH_RA
 import { OBLIQUITY, AU } from '../../src/data/constants.js';
 import { LayerManager } from '../../src/data/layers.js';
 import { BODY_BY_ID } from '../../src/data/bodies.js';
+import { ringProfile } from '../../src/render/rings.js';
 import { readFileSync } from 'node:fs';
 import { Vector3 } from 'three';
 import { julianDate, subsolarPoint } from '../../src/core/astro.js';
@@ -43,12 +44,12 @@ test('UTC 时间范围使用午夜，异常参数只影响各自的字段', () =
   assert.ok(!Object.hasOwn(flags, 'constructor'));
 });
 
-test('横屏和竖屏都能完整容纳地球与土星环，并保留轨道相机参数', () => {
+test('横屏和竖屏都能完整容纳地球、土星环和天王星环，并保留轨道相机参数', () => {
   for (const [w,h] of [[360,800], [1440,900], [844,390]]) {
-    for (const id of ['saturn','earth']) {
+    for (const id of ['saturn','uranus','earth']) {
       const body = BODY_BY_ID[id];
       const pose = portraitPose(body, { x: 1e11, y: 1e10, z: -1e10 }, w, h);
-      const radius = body.radius * (body.ring ? 2.27 : 1);
+      const radius = body.ring ? ringProfile(body.id).outer * 1000 : body.radius;
       const size = h * radius / Math.sqrt(pose.distance ** 2 - radius ** 2) / Math.tan(Math.PI * 24 / 180);
       assert.ok(size < w && pose.distance > body.radius);
       const params = encodeView({ jd: MIN_JD, focusId: id, cam: pose, layers: new LayerManager() });

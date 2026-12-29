@@ -19,6 +19,7 @@ import {
 import { buildEarthTextures } from './earthTexture.js';
 import { BASINS, FIGURES } from '../data/figures.js';
 import { bodyGeometry } from './figures.js';
+import { ringUniforms } from './rings.js';
 import { sampleLunarOrbit } from './lunarOrbit.js';
 import { buildImpactTexture } from './impacts.js';
 import { buildSkyTextures } from './skyTextures.js';
@@ -255,7 +256,7 @@ export class SolarScene {
     return new THREE.ShaderMaterial({
       name: isEarth ? 'Earth' : 'Planet' + type,
       vertexShader: PLANET_VERT, fragmentShader: isEarth ? EARTH_FRAG : PLANET_FRAG,
-      defines: { BODY_TYPE: type, AXIAL_UV: !!FIGURES[body.id] }, uniforms
+      defines: { BODY_TYPE: type, RINGED: !!body.ring, AXIAL_UV: !!FIGURES[body.id] }, uniforms
     });
   }
 
@@ -319,25 +320,19 @@ export class SolarScene {
 
       // 行星环（程序化条带 + 缝隙）
       if (body.ring) {
-        const inner = body.radius * (body.id === 'saturn' ? 1.24 : 1.62);
-        const outer = body.radius * (body.id === 'saturn' ? 2.27 : 2.02);
+        const rings = ringUniforms(body);
+        Object.assign(mat.uniforms, rings);
         const ringMat = new THREE.ShaderMaterial({
           vertexShader: RING_VERT,
           fragmentShader: RING_FRAG,
           uniforms: {
-            uColor:  { value: new THREE.Color(body.id === 'saturn' ? 0xf3eada : 0x9fd6dc) },
-            uColor2: { value: new THREE.Color(body.id === 'saturn' ? 0xb6a793 : 0x7fb6c0) },
-            uInner:  { value: inner },
-            uOuter:  { value: outer },
-            uKind:   { value: body.id === 'saturn' ? 1 : 0 },
-            uSunDir: mat.uniforms.uSunDir,
-            uPlanetR: { value: body.radius }
+            ...rings, uSunDir: mat.uniforms.uSunDir, uPole: mat.uniforms.uPole,
+            uPlanetR: mat.uniforms.uRadius
           },
-          transparent: true,
-          side: THREE.DoubleSide,
-          depthWrite: false
+          transparent: true, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true
         });
-        const ring = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 192, 1), ringMat);
+        const { x, y } = rings.uRadii.value;
+        const ring = new THREE.Mesh(new THREE.RingGeometry(x*body.radius, y*body.radius, 384), ringMat);
         ring.rotation.x = -Math.PI / 2;
         tilt.add(ring);
         rec.ring = ring;
