@@ -175,7 +175,9 @@ export class App {
     if ((!params.has('dist') || params.get('fit') === '1') && view !== 'surface') {
       this.fitView = overview ? view : 'body';
     }
-    const d = this.fitView ? pose.distance : num('dist', pose.distance);
+    // 旧链接自动取景的最小中心距是 10 km。仅保留这个初始构图，
+    // 用户手动缩放后按原样保存距离，用彗核自身的轮廓限制镜头。
+    const d = this.fitView ? Math.max(1e4,pose.distance) : num('dist', pose.distance);
     this.cam.distance = Math.max(min, Math.min(max, d > 0 ? d : pose.distance));
     this.cam.yaw = wrapAngle(num('yaw', pose.yaw));
     this.cam.pitch = this.clampPitch(num('pitch', pose.pitch));
@@ -564,8 +566,10 @@ export class App {
   /** 当前聚焦天体的缩放上下限（米） */
   zoomLimits() {
     const rec = this.solar.bodies.get(this.focusId);
-    // 太阳半径 6.96e8 m：下限不能低于日面（含日冕层），否则会进入太阳内部
-    const min = rec ? Math.max(rec.body.radius * Math.max(this.focusId === 'sun' ? 1.35 : 1.25, figureExtent(rec.body) * 1.08), 1e4) : 1e6;
+    // 给最远的轮廓点预留余量，三颗彗星也按各自尺寸决定最近距离。
+    const min = rec ? rec.body.radius * Math.max(
+      this.focusId === 'sun' ? 1.35 : 1.25, figureExtent(rec.body) * 1.08
+    ) : 1e6;
     return { min, max: MAX_DISTANCE };
   }
 
