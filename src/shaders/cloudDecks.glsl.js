@@ -37,6 +37,80 @@ float stripe(float y, float center, float inner, float outer) {
 #endif
 
 #if BODY_TYPE == 1
+// 极点附近经度会聚，在极轴的切平面搬运云丝。木星极涡外围北八南五，
+// 土星北极急流呈六重波形。旋涡位置、云色和小尺度演变为示意。
+vec3 polarClouds(vec3 p, float pixel, vec3 base, bool saturn) {
+  float cap = smoothstep(.866,.953,abs(p.y)) * (1.-smoothstep(.008,.029,pixel));
+  if (cap<=0.) return base;
+  vec2 v = p.xz*vec2(1.,sign(p.y));
+  float r = length(v);
+  float lon = atan(v.y,v.x);
+  float t = .00052*uTime;
+  float curl = cloudNoise(vec3(v*24.,2.71+t),pixel*24.);
+  float gust = cloudNoise(vec3(v*73.,4.2+.7*curl),pixel*91.);
+  float lat = r+.0061*curl+.0024*gust;
+  float stream = lat;
+  vec2 advected = v;
+  float eye = 0., stretch = 0.;
+  if (saturn) {
+    // 越过急流的气团沿近圆轨道向内卷曲，六个转角不共用一块重复纹理。
+    if (p.y>0.) {
+      float phase = 6.*lon + .45*curl;
+      float crest = .0117*cos(phase)-.00264*cos(2.*phase)+.0009*cos(3.*phase);
+      stream += crest*stripe(lat,.216,.018,.095);
+    }
+    float wind = (1.06-.92*smoothstep(.064,.286,stream))+.093*sin(78.*stream+.21*curl);
+    advected = spin2(v,wind+.29*stripe(stream,.211,.004,.041));
+  } else {
+    float count = p.y>0. ? 8. : 5.;
+    float angle = floor(lon*count/(2.*PI)+.5)*2.*PI/count;
+    vec2 center = spin2(vec2(.145+.009*sin(3.*angle+1.4),.006*cos(2.*angle)),angle);
+    vec2 q = v-center;
+    float shape = sin(3.*angle+.49);
+    float radius = (p.y>0. ? .038 : .051)*(1.+.135*shape);
+    // 不同云团横向剪切不同。卷起的云丝在外侧逐渐汇入极区本身的环流。
+    float shear = .14*shape;
+    vec2 elliptic = q+vec2(q.y*shear, q.y*.126*sin(angle+1.7));
+    float d = max(.0,length(elliptic)+.0059*curl+.0028*gust)/radius;
+    float zone = 1.-smoothstep(.54,1.,length(q)/(p.y>0. ? .046 : .067));
+    float twist = (4.28+1.24*sin(2.*angle))*exp(-1.68*d*d)*zone;
+    vec2 spiral = spin2(q,twist);
+    advected += spiral-q;
+    stretch = 1.52*abs(d*d*twist) + 1.4*zone;
+    float arc = d+.17*spiral.y/radius+.052*curl;
+    float wall = stripe(arc,.68,.014,.34)*(.107+.085*shape+.136*gust);
+    eye = zone*(wall-(.103-.052*shape)*(1.-smoothstep(.14,.51,d)));
+  }
+  float inner = max(.0,lat + .0017*gust);
+  float center = saturn ? .036 : .053;
+  float rho = inner/center;
+  advected = spin2(advected,5.3*exp(-.75*rho*rho)+t);
+  float shear = pixel*(1.+stretch+2.7*stripe(rho,.94,.36,1.21)+(saturn ? 1.6*stripe(stream,.209,.024,.092) : 0.));
+  float eddy = cloudNoise(vec3(advected*23.,1.27+.155*curl),shear*23.);
+  float cloud = cloudNoise(vec3(advected*65.,.72*eddy+.3*gust),shear*65.);
+  float lace = cloudNoise(vec3(v*202.,1.2*cloud+.67*eddy+.35*gust),pixel*239.);
+  float high = smoothstep(.196,.751,.53*gust+.69*cloud+.89*lace+.41*eddy);
+  float flow = .158*eddy+.108*cloud+.074*lace+.15*high;
+  float border = stream+.0046*eddy+.00167*cloud;
+  vec3 col;
+  if (saturn) {
+    float warm = smoothstep(.195,.222,border)+.18*stripe(border,.224,.002,.012);
+    vec3 disk = mix(vec3(.203,.384,.436),vec3(.585,.613,.568),smoothstep(.03,.215,lat));
+    col = mix(disk,base+.054,warm*.88);
+    col += .106*stripe(border,.203,.001,.006)+.119*stripe(border,.235,.001,.008);
+    col -= .082*stripe(border,.214,.002,.006)+.058*stripe(border,.30,.005,.025);
+    col += .028*cos(189.*border+.86*eddy)+.016*sin(328.*border+1.12*cloud);
+    col += flow*vec3(.93,1.,1.04);
+  } else {
+    col = mix(base,vec3(.415,.501,.617),.42);
+    col += vec3(1.15,.982,.899)*(flow*1.24 + eye+.112*curl+.044*gust);
+  }
+  float d = rho+.077*eddy+.036*cloud;
+  col += vec3(.206,.179,.146)*stripe(d,.811,.046,.476);
+  col = mix(col,vec3(.082,.109,.136)+.34*flow,1.-smoothstep(.303,.536,d));
+  return mix(base,col,cap);
+}
+
 // 位于一条急流上的白色反气旋。绕本体一周为整数个波长，大小和间距受纬向扰动。
 vec2 whiteOvals(vec3 p, float lon, float lat, float row, float count, float offset) {
   float drift = snoise(vec3(p.xz*3.7,row*17.));
@@ -126,11 +200,10 @@ vec3 jovian(vec3 p, float pixel) {
     storm += .06*plume+.047*froth;
     zones = mix(zones,storm,1.-smoothstep(.823,1.11,swirlR+.018*curd));
   }
-  return zones + .043*plume + .047*froth;
+  return polarClouds(p,pixel,zones + .043*plume + .047*froth,false);
 }
 
 vec3 saturnian(vec3 p, float pixel) {
-  float lon = atan(p.z,p.x);
   vec3 q = advect(p,.19,2.71+.00028*uTime);
   float turb = fbm(q*vec3(7.,18.,7.)+1.1,4);
   float jet = fbm(q*vec3(6.,62.,6.)+.39*turb,4);
@@ -147,15 +220,7 @@ vec3 saturnian(vec3 p, float pixel) {
   col = mix(col,vec3(.957,.865,.728),.68*stripe(y,.057,.003,.023));
   col = mix(col,dusk,smoothstep(.48,1.,a)*(.65+.12*sin(y*62.)));
   col += .048*turb + .052*jet + .032*fine;
-  // 北极六边形与内侧的极涡同心，边界顺着局部气流起伏。
-  if(p.y > .86) {
-    float r = length(q.xz);
-    float hex = r*cos(mod(lon+PI/6.,PI/3.)-PI/6.) + .004*jet;
-    col = mix(col,vec3(.279,.396,.426)+.08*turb,.74*(1.-smoothstep(.187,.207,hex)));
-    col += .082*stripe(hex,.213,.002,.012);
-    col *= .64+.36*smoothstep(.015,.044,r);
-  }
-  return col;
+  return polarClouds(p,pixel,col,true);
 }
 #endif
 
