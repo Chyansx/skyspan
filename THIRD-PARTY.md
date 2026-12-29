@@ -29,7 +29,7 @@
 | 火星地形 | [NASA PDS · MGS MOLA MEGDR](https://pds-geosciences.wustl.edu/mgs/mgs-m-mola-5-megdr-l3-v1/mgsl_300x/meg016/megt90n000eb.lbl)，MEGT90N000EB，Smith 等 | MGS-M-MOLA-5-MEGDR-L3-V1.0，公开激光高度计资料，火星表面相对水准面的高程，单位米 | 16 格/度，2×2 均值、8 m 量化，`public/data/mars.bin` |
 | 月球地形 | [NASA PDS · LRO LOLA GDR](https://pds-geosciences.wustl.edu/lro/lro-l-lola-3-rdr-v1/lrolol_1xxx/data/lola_gdr/cylindrical/img/ldem_16.lbl)，LDEM_16，2019-03-15，LOLA 科学团队 | LRO-L-LOLA-4-GDR-V1.0，公开激光高度计资料，半径相对 1737.4 km 参考球的差值，原始值乘 0.5 得米 | 16 格/度，2×2 均值、8 m 量化，`public/data/moon.bin` |
 | 水星地形 | [NASA PDS · MESSENGER MDIS](https://planetarydata.jpl.nasa.gov/img/data/messenger/MESSDEM_1001/DEM/GLOBAL/IMG/MSGR_DEM_USG_SC_I_V02.LBL)，MSGR_DEM_USG_SC_I_V02，USGS，Becker 等 | MESS-H-MDIS-5-DEM-ELEVATION-V1.0，公开立体测量数字高程，投影参考球 2439.4 km，原始值乘 0.5 得米 | 64 格/度，8×8 均值、4 m 量化，`public/data/mercury.bin` |
-| 谷神星地形 | [NASA PDS Small Bodies Node · Dawn SPC](https://sbnarchive.psi.edu/pds4/dawn/dwarf_planet-ceres.dawn.shape-models-maps/data/global/ceres_radius_c.xml)，Weirich, Gaskell, Schorghofer & Mazarico，V2.0，2026 | 仅用 `ceres_radius_c.cub` 的球心距标量，原值为 32 位小端浮点米数，减去 473000 m | 2222×1111 全域球面、12 m 量化，`public/data/ceres.bin` |
+| 谷神星地形 | [Dawn FC2 HAMO](https://sbnarchive.psi.edu/pds3/dawn/fc/DWNCHSPG_2/AAREADME.TXT) 与 [LAMO](https://sbnarchive.psi.edu/pds3/dawn/fc/DWNCLSPG_2/AAREADME.TXT)，Preusker、Jaumann 等及 Dawn Framing Camera 科学团队 | DAWN-A-FC2-5-CERESHAMODTMSPG-V1.0 与 DAWN-A-FC2-5-CERESLAMODTMSPG-V1.0，立体测量数字高程。16 位大端原值加参考半径 470 km，减平均半径 473 km | 全球 3600×1800，12 m 量化。两处局部为 4 m 量化，`public/data/ceres.bin` |
 | 灶神星地形 | [NASA PDS Small Bodies Node · Dawn FC2 HAMO SPG](https://sbnarchive.psi.edu/pds3/dawn/fc/DWNVSPG_2/AAREADME.TXT)，Preusker 等及 Dawn Framing Camera 科学团队 | DAWN-A-FC2-5-VESTADTMSPG-V1.0，双目摄影测量，以 Claudia double-prime 经度计，原产品覆盖约 95%，含极区插值 | 16 位大端原值乘 2 m，加参考半径 255 km，再减平均半径 262.7 km，4 格/度、24 m 量化，`public/data/vesta.bin` |
 | 内陆湖泊轮廓 | [Natural Earth 1:10m `ne_10m_lakes` 5.0.0](https://naturalearth.s3.amazonaws.com/10m_physical/ne_10m_lakes.zip)（scalerank ≤ 8，885 个有效湖面、131,201 个顶点、221 个湖中岛内环） | Public Domain（naturalearthdata.com） | 保留 NE_ID 和多边形归属，内嵌于 `src/data/lake_data.js` |
 | 河流水系 | Natural Earth 1:10m `ne_10m_rivers_lake_centerlines`（scalerank ≤ 8，1556 条、约 221,860 个顶点） | Public Domain（naturalearthdata.com） | base64 + zigzag-delta 编码常量，内嵌于 `src/data/river_data.js` |
@@ -49,9 +49,21 @@
 
 火星、月球和水星三个 PDS 产品使用同名标签注明的 16 位有符号数值。火星为大端，月球和水星为小端。重采样只保留高度，均为 2880×1440 格心格网，纬度由南到北、经度从西经 180° 向东，间隔 0.125°。量化步长不代表测量精度。应用不含原始影像、预制法线或漫反射图。原始测量的空隙、插值和配准误差在重采样后仍可能可见，屏幕上的颜色、阴影和更小的细节是渲染近似。
 
-Dawn 两个档案只取数值，不使用预制网格、颜色表或影像。谷神星的半径表按完整行列对应全球，经纬间隔约 0.162°。这是渲染配准近似，原标签中标称的 6.1868 格/度与实际行列数略有差异。灶神星全球格网从西经 210° 向东排列，经度换算到西经 180° 起算，64 格/度按 16×16 合并，纬向极点行用梯形权重。两者的自转仍采用原项目的简化姿态，时刻不代表真实探测镜头。
+Dawn 只取数字高程，不使用预制几何、颜色表或影像。谷神星的 [HAMO 全球表](https://sbnarchive.psi.edu/pds3/dawn/fc/DWNCHSPG_2/DATA/CE_HAMO_G_00N_180E_EQU_DTM.IMG) 覆盖约 98%，极区有插值。每 6×6 格合并一次，源表最南一行整行缺测，末排仅平均有效的五行。灶神星的 [HAMO 全球表](https://sbnarchive.psi.edu/pds3/dawn/fc/DWNVSPG_2/DATA/VE_HAMO_G_00N_330E_EQU_DTM.IMG) 从西经 210° 向东排列，换算为从西经 180° 起算。64 格/度按 16×16 合并，纬向端点用梯形权重。两颗天体仍沿用项目的近似姿态，时刻仅用于复现镜头。
 
-将上述火星、月球与水星标签同路径的二进制高程文件（`.lbl` 换为 `.img`，水星使用大写 `.IMG`）连同谷神星的 [半径表](https://sbnarchive.psi.edu/pds4/dawn/dwarf_planet-ceres.dawn.shape-models-maps/data/global/ceres_radius_c.cub) 和灶神星的 [高程表](https://sbnarchive.psi.edu/pds3/dawn/fc/DWNVSPG_2/DATA/VE_HAMO_G_00N_330E_EQU_DTM.IMG) 放入独立输入目录，运行 `node scripts/encode-relief.mjs <输入目录> <空输出目录>`。脚本逐块核对原始文件尺寸和 SHA-256，使用与地球相同的差值编码并以 gzip 压缩。常规构建只读仓库中的数值文件。各产品按原始数据集标识引用，项目未获 NASA、USGS 或任务团队背书。
+### 局部高程
+
+每个全球格网后按下表顺序保存两个选区。经度以东为正，纬度以北为正。局部与全球重叠，不计为新增覆盖范围。空隙插值、坐标配准误差和采样间距都会影响地形可见度。
+
+| 天体 | 选区中心（度） | 每区格网 | 每度格数 | 局部数据源 |
+| --- | --- | --- | --- | --- |
+| 火星 | 奥林帕斯山 (−133, 18.5)、水手谷中段 (−69, −12) | 1536×768 | 64、32 | MOLA MEGDR [北半球](https://pds-geosciences.wustl.edu/mgs/mgs-m-mola-5-megdr-l3-v1/mgsl_300x/meg064/megt90n180gb.lbl) 和 [南半球](https://pds-geosciences.wustl.edu/mgs/mgs-m-mola-5-megdr-l3-v1/mgsl_300x/meg064/megt00n180gb.lbl) |
+| 月球 | 哥白尼 (−20, 10)、第谷 (−11.5, −43.5) | 1024×768 | 64 | [LOLA LDEM_64](https://pds-geosciences.wustl.edu/lro/lro-l-lola-3-rdr-v1/lrolol_1xxx/data/lola_gdr/cylindrical/img/ldem_64.lbl) |
+| 水星 | 卡洛里盆地 (162, 30.5)、北斋撞击坑 (16.75, 57.75) | 1024×768 | 16、32 | 同 MDIS 全球源表 |
+| 谷神星 | 奥卡托坑 (−120, 20)、阿胡纳山 (−44, −10.5) | 1024×896 | 64、128 | [LAMO 局部表](https://sbnarchive.psi.edu/pds3/dawn/fc/DWNCLSPG_2/DATA/DTM/) 中的 OCCATOR 与 AHUNAMONS，256 格/度，两个方向均按端点配准 |
+| 灶神星 | 马尔西娅坑附近 (−20, 10)、南极盆地内侧 (97, −69) | 896×640 | 16 | 同 HAMO 全球源表，使用表中 Claudia double-prime 经度 |
+
+复验时将火星、月球与水星标签同路径的二进制高程文件（`.lbl` 换为 `.img`，水星使用大写 `.IMG`），连同上述四份 Dawn 数值文件放入独立输入目录，运行 `node scripts/encode-relief.mjs <输入目录> <空输出目录>`。源文件名和 SHA-256 见该脚本。它逐块核对文件长度和摘要，按格心重采样，使用与地球相同的差值编码再以 gzip 压缩。常规构建只读仓库中的数值文件。各产品按原始数据集标识引用，项目未获 NASA、USGS 或任务团队背书。
 
 - `coastline_data.js`：Natural Earth 1:10m `ne_10m_land` 原始 Shapefile 陆地面状要素，共 6835 个多边形、约 439,337 个顶点（含 3 个内海/湖泊洞）；坐标量化步长 0.001°（约 111 m），差值经 zigzag-delta + 7-bit varint 后 base64 编码（约 1.20 MB）。跨 180° 经线的多边形在编码阶段按 ±360° 展开，绘制时仅对越界多边形补绘环绕副本。
 - `elevation.js`：由 Mapzen/AWS Terrain Tiles v1.1 z6 terrarium 瓦片（拼接后重采样）生成 0.1°×0.1° 格心格网 3600×1800（`lat=-89.95+i·0.1, lon=-179.95+j·0.1`），`|lat|>85°` 由 ETOPO1 0.25° 补齐；高程范围 -10635 m ～ 7000 m，5 m 量化，zigzag-delta + varint 编码为 `public/data/elevation.bin`（6.93 MB），运行期由 Worker 解码为 `Int16Array`（网站版独立加载，单文件版内嵌）。

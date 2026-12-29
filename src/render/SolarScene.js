@@ -42,6 +42,21 @@ function projectSkyInAU(shader) {
     `${depth}\n gl_Position /= ${AU.toFixed(1)};`);
 }
 
+// RG8 高位与低位分别插值后再还原为千米。局部格网在一张纹理内自下向上排列。
+function heightScale({ quant, min }) {
+  return new THREE.Vector3(255*16*quant,15*quant,min).multiplyScalar(.001);
+}
+
+function heightTexture(data, width, height, wrap = false) {
+  const map = new THREE.DataTexture(data,width,height,THREE.RGFormat);
+  if (wrap) map.wrapS = THREE.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
 function typeOf(body) {
   if (body.type === 'comet') return 8;
   if (['europa','enceladus','ganymede','dione','miranda','ariel','triton','titania'].includes(body.id)) return 9;
@@ -243,11 +258,14 @@ export class SolarScene {
     };
     const spec = RELIEF[body.id];
     if (spec) {
-      // 单位为 km。高位跨 16 个量化步长，低位在 0 到 15 之间。
-      const { quant, min } = spec;
+      const { detail } = spec;
       uniforms.uHeights = { value: null };
-      uniforms.uHeightScale = { value: new THREE.Vector3(255*16*quant,15*quant,min).multiplyScalar(.001) };
+      uniforms.uHeightScale = { value: heightScale(spec) };
       uniforms.uResolution = { value: new THREE.Vector2(spec.w,spec.h) };
+      uniforms.uDetail = { value: null };
+      uniforms.uDetailScale = { value: heightScale(detail.quant ? detail : spec) };
+      uniforms.uSites = { value: detail.sites.map(([lon,lat,ppd]) =>
+        new THREE.Vector4(lon/360+.5,lat/180+.5,360*ppd/detail.w,180*ppd/detail.h)) };
       uniforms.uTerrain = { value: 0 };
     }
     const irregular = !spec && !!FIGURES[body.id];
@@ -276,7 +294,10 @@ export class SolarScene {
     return new THREE.ShaderMaterial({
       name: isEarth ? 'Earth' : 'Planet' + type,
       vertexShader: PLANET_VERT, fragmentShader: isEarth ? EARTH_FRAG : PLANET_FRAG,
-      defines: { BODY_TYPE: type, MEASURED: !!spec, DAWN: dawn, RINGED: !!body.ring, AXIAL_UV: irregular }, uniforms
+      defines: {
+        BODY_TYPE: type, MEASURED: !!spec, SITES: spec?.detail.sites.length ?? false,
+        DAWN: dawn, RINGED: !!body.ring, AXIAL_UV: irregular
+      }, uniforms
     });
   }
 
@@ -586,15 +607,11 @@ export class SolarScene {
   // 选定后在镜头飞行期间开始解码。其他天体到可分辨范围才加载。
   async loadRelief(rec) {
     const id = rec.body.id;
-    const { w,h } = RELIEF[id];
+    const { w,h,detail } = RELIEF[id];
     const data = await loadHeightGrid(id);
-    const heights = new THREE.DataTexture(data,w,h,THREE.RGFormat);
-    heights.wrapS = THREE.RepeatWrapping;
-    heights.generateMipmaps = true;
-    heights.minFilter = THREE.LinearMipmapLinearFilter;
-    heights.magFilter = THREE.LinearFilter;
-    heights.needsUpdate = true;
-    rec.mat.uniforms.uHeights.value = heights;
+    const split = 2*w*h;
+    rec.mat.uniforms.uHeights.value = heightTexture(data.subarray(0,split),w,h,true);
+    rec.mat.uniforms.uDetail.value = heightTexture(data.subarray(split),detail.w,detail.h*detail.sites.length);
   }
 
   async loadImpacts(rec) {

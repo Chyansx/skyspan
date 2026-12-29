@@ -66,7 +66,11 @@ for (const [id,spec] of Object.entries(RELIEF)) {
   const data = html.match(new RegExp('id="'+id+'-data">([A-Za-z0-9+/=]+)</script>'))?.[1];
   assert.ok(data && Buffer.from(data,'base64').equals(raw), id + ' 高程数据未正确内嵌');
   const heights = await decodeHeightGrid(raw,id);
-  relief[id] = { bytes:raw.length, samples:heights.length, sha256:digest(raw) };
+  const globalSamples = spec.w*spec.h;
+  relief[id] = {
+    bytes:raw.length, samples:heights.length, globalSamples, regionalSamples:heights.length-globalSamples,
+    regions:spec.detail.sites.length, sha256:digest(raw)
+  };
 }
 assert.ok(html.includes('data:image/svg+xml;base64,' + read('public/icons/icon.svg').toString('base64')), '缺少应用图标');
 const notice = notices();

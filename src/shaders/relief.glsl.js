@@ -6,8 +6,11 @@ uniform vec3 uHeightScale;
 uniform float uTerrain;
 uniform vec2 uResolution;
 
+float heightAt(sampler2D grid, vec3 scale, vec2 uv, float level) {
+  return dot(textureLod(grid,uv,level).rg,scale.xy) + scale.z;
+}
 float heightKm(vec2 uv, float level) {
-  return dot(textureLod(uHeights,uv,level).rg,uHeightScale.xy) + uHeightScale.z;
+  return heightAt(uHeights,uHeightScale,uv,level);
 }
 #endif
 `;
@@ -66,21 +69,26 @@ float province(vec3 p, vec2 center, vec2 radii, float angle) {
 
 export const MEASURED_ROCKS = /* glsl */`
 #ifdef MEASURED
-// 视场小于测高格距时用四次双线性读取完成三次 B 样条插值。梯度由
-// 球面等距的剖面差值计算，避免近景按屏幕四像素一组复制法线。
-float smoothKm(vec2 uv, float level, float zoom) {
-  if (zoom<=0.) return heightKm(uv,level);
-  vec2 q = uv*uResolution-.5;
+// 视场小于格距时用四次双线性读取完成三次 B 样条插值。全球和局部使用
+// 同一套坡向与遮蔽求法，中心高程和相邻四个采样点共享相同的采样尺度。
+uniform sampler2D uDetail;
+uniform vec3 uDetailScale;
+uniform vec4 uSites[SITES];
+
+float smoothKm(sampler2D grid, vec3 scale, vec2 res, vec2 uv, float level, float zoom) {
+  float km = heightAt(grid,scale,uv,level);
+  if (zoom<=0.) return km;
+  vec2 q = uv*res-.5;
   vec2 f = fract(q), g = 1.-f;
   vec2 a = g*g*g/6., d = f*f*f/6.;
   vec2 b = (4.-6.*f*f+3.*f*f*f)/6.;
   vec2 c = (4.-6.*g*g+3.*g*g*g)/6.;
-  vec2 lo = (floor(q)-.5+b/(a+b))/uResolution;
-  vec2 hi = (floor(q)+1.5+d/(c+d))/uResolution;
+  vec2 lo = (floor(q)-.5+b/(a+b))/res;
+  vec2 hi = (floor(q)+1.5+d/(c+d))/res;
   vec2 w = c+d;
-  float row0 = mix(heightKm(lo,0.), heightKm(vec2(hi.x,lo.y),0.),w.x);
-  float row1 = mix(heightKm(vec2(lo.x,hi.y),0.),heightKm(hi,0.),w.x);
-  return mix(heightKm(uv,level),mix(row0,row1,w.y),zoom*.77);
+  float row0 = mix(heightAt(grid,scale,lo,0.),heightAt(grid,scale,vec2(hi.x,lo.y),0.),w.x);
+  float row1 = mix(heightAt(grid,scale,vec2(lo.x,hi.y),0.),heightAt(grid,scale,hi,0.),w.x);
+  return mix(km,mix(row0,row1,w.y),zoom*.77);
 }
 
 struct Landform {
@@ -91,46 +99,85 @@ struct Landform {
   float shadow;
   vec3 gradient;
 };
-Landform landform(vec3 p, vec3 n, float pixel) {
-  Landform field = Landform(0.,0.,0.,0.,0.,vec3(0.));
-  if (uTerrain<=0.) return field;
-  vec3 east = normalize(vEast-n*dot(n,vEast));
-  vec3 north = cross(n,east);
-  float cosLat = max(.032,length(p.xz));
-  float stepAngle = 2.*PI/uResolution.x;
-  float level = max(0.,log2(max(1.,pixel/stepAngle))-.4);
-  float near = 1.-smoothstep(.25,.87,pixel/stepAngle);
-  float interval = stepAngle * (.83-.24*near) * exp2(level);
+Landform slopes(sampler2D grid, vec3 scale, vec2 res, vec2 uv, float cell, float margin,
+                float pixel, float cosLat, vec3 east, vec3 north, float sun) {
+  float level = max(0.,log2(max(1.,pixel/cell))-.4*smoothstep(.25,.99,cell*uResolution.x/(2.*PI)));
+  float near = 1.-smoothstep(.25,.87,pixel/cell);
+  float stride = (.83-.24*near)*exp2(level);
+  float interval = cell*stride;
   float km = uRadius*.001*interval;
-  vec2 inc = interval/vec2(2.*PI*cosLat,PI);
-  float height = smoothKm(vUv,level,near);
-  float e = smoothKm(vUv+vec2(inc.x,0.),level,near);
-  float w = smoothKm(vUv-vec2(inc.x,0.),level,near);
-  float y = smoothKm(vUv+vec2(0.,inc.y),level,near);
-  float s = smoothKm(vUv-vec2(0.,inc.y),level,near);
-  field.km = height*uTerrain;
-  // 远近地势差区分低谷和山脊。局部低地不会仅因绝对海拔高就被当作高地。
-  field.local = (height-heightKm(vUv,max(4.3,level+1.1)))*uTerrain;
-  field.gradient = .5*uTerrain*((e-w)*east+(y-s)*north)/km;
-  field.slope = length(field.gradient);
-  field.edge = clamp((4.*height-e-w-y-s)/km,-.48,.48)*uTerrain;
+  vec2 inc = stride/(res*vec2(cosLat,1.));
+  float h = smoothKm(grid,scale,res,uv,level,near);
+  float e = smoothKm(grid,scale,res,uv+vec2(inc.x,0.),level,near);
+  float w = smoothKm(grid,scale,res,uv-vec2(inc.x,0.),level,near);
+  float y = smoothKm(grid,scale,res,uv+vec2(0.,inc.y),level,near);
+  float s = smoothKm(grid,scale,res,uv-vec2(0.,inc.y),level,near);
+  vec3 g = .5*((e-w)*east+(y-s)*north)/km;
+  float edge = clamp((4.*h-e-w-y-s)/km,-.48,.48);
+  float shadow = 0.;
   // 朝向太阳的离散地平线。由近及远增加步长，逐步扣除球面曲率带来的落差。
-  // 仅在低太阳高度角求取，近极区避免跨越退化的经纬投影。
-  float sun = dot(n,uSunDir);
+  // 到局部格网边缘前结束，连同该层 mip 的过滤范围一起预留。
   if (sun<.52 && sun>-.055 && cosLat>.06) {
     vec2 toSun = normalize(vec2(dot(east,uSunDir),dot(north,uSunDir)));
     float highest = -.08, dist = 1.27;
     for (int i=0; i<8; ++i) {
-      float h = heightKm(vUv+inc*dist*toSun,level+max(0.,float(i)-3.)*.44);
-      float grade = (h-height-.045)/(km*dist) - .5*interval*dist;
-      highest = max(highest,grade);
+      float lod = level+max(0.,float(i)-3.)*.44;
+      float reach = stride*dist+2.*exp2(lod);
+      if (reach>margin) break;
+      float hill = heightAt(grid,scale,uv+inc*dist*toSun,lod);
+      float grade = (hill-h-.045)/(km*dist) - .5*interval*dist;
+      highest = max(highest,mix(-.08,grade,smoothstep(reach,reach*1.39,margin)));
       dist *= 1.78;
     }
     float elevation = sun/sqrt(max(.01,1.-sun*sun));
-    field.shadow = smoothstep(-.014,.043,highest-elevation)*uTerrain
-                 * smoothstep(.06,.18,cosLat)*(1.-smoothstep(.36,.52,sun));
+    shadow = smoothstep(-.014,.043,highest-elevation)*smoothstep(.06,.18,cosLat)*(1.-smoothstep(.36,.52,sun));
   }
-  return field;
+  return Landform(h,edge,0.,0.,shadow,g);
+}
+
+Landform landform(vec3 p, vec3 n, float pixel) {
+  if (uTerrain<=0.) return Landform(0.,0.,0.,0.,0.,vec3(0.));
+  vec3 east = normalize(vEast-n*dot(n,vEast));
+  vec3 north = cross(n,east);
+  float cosLat = max(.032,length(p.xz));
+  float sun = dot(n,uSunDir);
+  float stepAngle = 2.*PI/uResolution.x;
+  Landform f = slopes(uHeights,uHeightScale,uResolution,vUv,stepAngle,1.e6,pixel,cosLat,east,north,sun);
+  float weight = 1.-smoothstep(.44,1.16,pixel/stepAngle);
+  if (weight>0.) {
+    vec2 size = vec2(textureSize(uDetail,0));
+    vec2 extent = size/vec2(1.,float(SITES));
+    for(int i=0; i<SITES; i++) {
+      vec4 site = uSites[i];
+      vec2 delta = vUv-site.xy;
+      delta.x -= floor(delta.x+.5);
+      vec2 q = delta*site.zw;
+      vec2 room = (.5-abs(q))*extent*vec2(cosLat,1.);
+      float margin = min(room.x,room.y);
+      float cell = 2.*PI/(site.z*extent.x);
+      float guard = 4.+2.5*pixel/cell;
+      if (margin<=guard) continue;
+      // 按球面距离衔接两种格距。经线在日期变更线处接续，坡度在混合后再求模。
+      vec2 uv = (q+vec2(.5,.5+float(i)))*extent/size;
+      vec2 d2 = 4.*q*q;
+      float feather = 1.-smoothstep(.32,1.,dot(d2,d2));
+      float a = weight*smoothstep(guard,guard+.165*extent.y,margin)*feather;
+      if (a<=0.) continue;
+      Landform local = slopes(uDetail,uDetailScale,size,uv,cell,margin,pixel,cosLat,east,north,sun);
+      f.km = mix(f.km,local.km,a);
+      f.gradient = mix(f.gradient,local.gradient,a);
+      f.edge = mix(f.edge,local.edge,a);
+      f.shadow = mix(f.shadow,local.shadow,a);
+    }
+  }
+  // 用同一全球基准区分低谷和山脊，避免近景切换时高原误变成深色平地。
+  f.local = (f.km-heightKm(vUv,max(4.3,log2(max(1.,pixel/stepAngle))+.7)))*uTerrain;
+  f.km *= uTerrain;
+  f.gradient *= uTerrain;
+  f.slope = length(f.gradient);
+  f.edge *= uTerrain;
+  f.shadow *= uTerrain;
+  return f;
 }
 
 #if BODY_TYPE == 7
