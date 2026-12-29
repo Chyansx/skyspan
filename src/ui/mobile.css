@@ -16,8 +16,12 @@
   #hud b { font-size: 13px }
   #h-fov { min-width: 58px }
   #primary-action { font-size: 13px }
-  #ui-root.surface::before { --map-side: linear-gradient(transparent,transparent); --map-top: calc(var(--header-y) + 125px); --map-bottom: calc(var(--bottom) + 132px) }
-  .surface #surface-tools { top: calc(var(--header-y) + 90px) }
+  #ui-root.surface::before {
+    --map-side: linear-gradient(transparent,transparent);
+    --map-top: calc(var(--header-y) + 116px);
+    --map-bottom: calc(var(--bottom) + var(--rail-h) + var(--tools-gap) + 76px);
+  }
+  .surface #surface-tools { top: auto; bottom: calc(var(--bottom) + var(--rail-h) + var(--tools-gap)) }
   #h-geo-cell { top: calc(var(--header-y) + 90px); gap: 9px }
   #grid-note { padding-left: 9px }
   #refine-badge.show { font-size: 0; gap: 0 }
@@ -47,6 +51,12 @@
   #tl-now svg { display: none }
   .tl-slider { margin: 0 10px }
   .tl-years { font-size: 11px }
+}
+@media (min-width: 721px) and (max-width: 960px) and (min-height: 541px) {
+  #h-geo-cell {
+    top: calc(var(--header-y) + 86px); min-height: 28px; right: auto; left: 50%;
+    transform: translateX(-50%); width: max-content;
+  }
 }
 @media (max-width: 720px) {
   :root { --edge: 18px; --time-h: 84px; --rail-h: 76px; --tools-gap: 3px; --header-y: calc(var(--safe-t) + 10px) }
@@ -81,8 +91,8 @@
   #primary-action { padding-inline: 8px; gap: 6px }
   #view-tools { gap: 2px }
   .tool-set .icon-btn { min-width: 39px }
-  #ui-root.surface::before { --map-top: calc(var(--header-y) + 111px); --map-bottom: calc(var(--bottom) + 130px) }
-  .surface #surface-tools { top: auto; bottom: calc(var(--bottom) + var(--rail-h) + var(--tools-gap)); gap: 0 }
+  #ui-root.surface::before { --map-top: calc(var(--header-y) + 112px) }
+  .surface #surface-tools { gap: 0 }
   #surface-tools button { font-size: 12px; gap: 4px; padding: 0 7px }
   #h-geo-cell {
     left: var(--left); top: calc(var(--header-y) + 85px); min-height: 0; align-items: start;
@@ -239,10 +249,11 @@
   #view-tools,.surface #view-tools { flex-direction: column; gap: 1px; top: 48px; bottom: calc(var(--bottom) + var(--rail-h)); justify-content: center }
   .tool-set .icon-btn,.surface .tool-set .icon-btn { min-height: 35px; width: 36px; height: 35px; min-width: 35px }
   #ui-root.surface::before {
-    --map-top: 44px; --map-bottom: calc(var(--bottom) + 45px);
-    background: linear-gradient(to bottom,#02070ee0, transparent 42%),
-      linear-gradient(to top,#02060dec var(--bottom), transparent 51%),
-      linear-gradient(to right,#07111ac4, transparent 29% 72%, #07111ab8);
+    background:
+      linear-gradient(to bottom,#05101bbc, #06121f7d 37px, transparent 113px),
+      linear-gradient(to top,#05101bbb var(--bottom), #06121f86 calc(var(--bottom) + 57px), transparent calc(var(--bottom) + 120px)),
+      radial-gradient(ellipse 48% 39% at left 28%, #060e1ca3, transparent),
+      linear-gradient(to right,#07111a57, transparent 24% 68%, #07111a93);
   }
   .surface #body-rail { bottom: calc(var(--bottom) + 5px); height: 46px }
   .surface #hud { left: auto; right: calc(var(--right) + 47px); top: 52px; align-items: end }

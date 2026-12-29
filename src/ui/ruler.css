@@ -1,7 +1,7 @@
 /* 刻度与相机共用对数位置。只在操纵滑块时显示目标和相机之间的差距。 */
 #zoom-tools {
   position: absolute; z-index: 3; left: calc(var(--left) - 8px);
-  top: calc(var(--header-y) + 58px); bottom: calc(var(--bottom) + 76px);
+  top: calc(var(--header-y) + 84px); bottom: calc(var(--bottom) + 66px);
   flex-direction: column; justify-content: center; gap: 14px;
 }
 #scale-progress {

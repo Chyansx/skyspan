@@ -877,6 +877,13 @@ export class UI {
     this._toastTimer = setTimeout(() => t.classList.remove('show'), REDUCE ? Math.min(ms, 2200) : ms);
   }
 
+  // 顶栏、刻度文字和读数之间有可穿透的空隙。鼠标经过这些区域时不弹出测点，
+  // 画布仍可拖拽和滚动。显式固定的测点独立保留。
+  canHoverMap(x, y) {
+    if (this.immersive || this.activePanel || this.searchOpen() || el('suggest').classList.contains('open')) return false;
+    return !this.labelBounds?.some(r => y >= r.top && y <= r.bottom && x >= r.left && x <= r.right);
+  }
+
   /** 近地地表光标探针（海拔 / 经纬度读数），pinned 时钉点并支持点击复制 */
   setProbe(info) {
     const node = el('surface-probe');

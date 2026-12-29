@@ -69,16 +69,32 @@ html,body,#app {
   width: 44px; height: 44px; opacity: .38; filter: drop-shadow(0 1px 3px #000);
 }
 .immersive #show-ui:is(:hover,:focus-visible) { opacity: 1 }
-.surface #scale-progress { color: var(--text); text-shadow: 0 1px 3px #000, 0 0 7px #000b }
+/* 明亮的冰盖和沙漠上只给读数附近增加对比。左尺的底色沿边缘消退，
+   顶部、底部留出中间地形，不在四角叠加深色边框。 */
 #ui-root.surface::before {
-  --map-top: calc(var(--header-y) + 84px);
-  --map-bottom: calc(var(--bottom) + var(--rail-h) + var(--tools-gap) + 42px);
-  --map-side: linear-gradient(to right, #07111ad6, #07111aa8 calc(var(--left) + 60px), transparent calc(var(--left) + 176px));
+  --map-top: calc(var(--header-y) + 66px);
+  --map-bottom: calc(var(--bottom) + var(--rail-h) + var(--tools-gap) + 26px);
+  --map-side: radial-gradient(ellipse calc(var(--left) + 153px) 54% at 0 48%,
+    #07101c95, #07101c73 44%, #07101c26 77%, transparent);
   background:
-    linear-gradient(to bottom, #02060df7, #030810b8 var(--map-top), transparent calc(var(--map-top) + 86px)),
-    linear-gradient(to top, #02050bec var(--bottom), #02060bc4 var(--map-bottom), transparent calc(var(--map-bottom) + 70px)),
+    linear-gradient(to bottom, #05101bd6, #071019a8 calc(var(--header-y) + 23px),
+      #08131e84 var(--map-top), #08131e30 calc(var(--map-top) + 24px), transparent calc(var(--map-top) + 60px)),
+    linear-gradient(to top, #040c16bc var(--bottom), #06101b96 var(--map-bottom),
+      #09142242 calc(var(--map-bottom) + 23px), transparent calc(var(--map-bottom) + 61px)),
     var(--map-side);
 }
+#ui-root.surface.off-uiLevels::before { --map-side: linear-gradient(transparent,transparent) }
+.surface :is(#top-right,#brand,#hud,#h-geo-cell,#surface-tools,#map-controls,#body-rail,#view-tools,#zoom-tools) {
+  --dim: #ebf0f5; --muted: #d0dbe6;
+  text-shadow: 0 1px 2px #000b, 0 0 6px #0914227a;
+}
+.surface :is(#surface-tools,#view-tools,#zoom-tools) svg { filter: drop-shadow(0 1px 2px #07111ebb) }
+.surface #scale-progress {
+  --minor: #e5edf7a8; --major: #fbfcffde; --rule: #e4ebf4a6;
+  color: var(--text); text-shadow: 0 1px 3px #000, 0 0 5px #000a;
+}
+.surface #scale-ticks { filter: drop-shadow(0 1px 2px #030a15ac) }
+.surface #timeline { background: rgb(6 11 19 / 77%) }
 button,input,select,textarea { font: inherit; color: inherit; pointer-events: auto; border: 0; background: transparent; min-width: 0 }
 button,select { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation }
 button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; transition: background .18s, color .18s, border-color .18s, opacity .18s, transform .18s }

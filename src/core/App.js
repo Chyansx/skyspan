@@ -380,7 +380,9 @@ export class App {
 
     app.addEventListener('contextmenu', (e) => { if (this.earthBlend > 0.5) e.preventDefault(); });
 
+    app.addEventListener('pointerleave', () => { this.hoverOnCanvas = false; });
     app.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') this.hoverOnCanvas = false;
       if (!this.isCanvasTarget(e)) return;
       this.activePointers.add(e.pointerId);
       if (this.activePointers.size > 1) {
@@ -408,7 +410,7 @@ export class App {
     app.addEventListener('pointermove', (e) => {
       if (this.activePointers.size > 1) return;
       this.pointerHoverX = e.clientX; this.pointerHoverY = e.clientY;
-      this.hoverOnCanvas = this.isCanvasTarget(e);
+      this.hoverOnCanvas = e.pointerType !== 'touch' && this.isCanvasTarget(e);
       if (!this.pointer.down || e.pointerId !== this.pointer.id) return;
       const dx = e.clientX - this.pointer.x, dy = e.clientY - this.pointer.y;
       this.pointer.moved += Math.abs(dx) + Math.abs(dy);
@@ -1186,7 +1188,7 @@ export class App {
       if (!p) return clear();
       x = (1 + p.x) * innerWidth / 2;
       y = (1 - p.y) * innerHeight / 2;
-    } else if (!this.hoverOnCanvas) return clear();
+    } else if (!this.hoverOnCanvas || !this.ui.canHoverMap(x, y)) return clear();
     const sample = pin || this.sampleSurface(x, y);
     if (!sample) return clear();
     const { lon, lat, elevation, lake, land, ice } = sample;
