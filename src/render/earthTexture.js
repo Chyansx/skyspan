@@ -7,7 +7,7 @@
 //   1) 多边形掩膜改用扫描线光栅化（raster.js），避免 Canvas2D evenodd 大面积路径填充的秒级耗时；
 //   2) 双三次插值拆成「经向预重采样 + 纬向 4 抽头」两次可分离计算，逐像素不再做边界判断与 16 抽头插值；
 //   3) 海洋不叠细节噪声（海面设色只用真实水深），陆地细节噪声截断到 2 个倍频程（更高倍频程在 0.088°/px 下已欠采样）；
-//   4) 夜间灯光单独存储，避免晨昏带重复着色。
+//   4) RG8 纹理在一趟采样里同时提供夜灯和水面覆盖率。
 import * as THREE from 'three';
 import { getLandPolygons, getLakePolygons, getRivers, decodeNightCities, getIcePolygons, getUrbanPolygons } from '../data/coastlines.js';
 import { elevationDetail, elevGrid } from '../core/terrain.js';
@@ -17,7 +17,6 @@ import { rasterTypes } from './raster.js';
 import { noiseField } from './weather.js';
 
 const TEX_W = 4096, TEX_H = 2048;
-const LIGHT_W = TEX_W, LIGHT_H = TEX_H;
 
 /** 类型图：0 海洋 / 1 陆地 / 2 内陆湖泊 / 3 冰川冰盖 / 4 浮冰架（扫描线 evenodd，含湖泊洞与经度环绕） */
 function buildMaskTypes(w, h) {
@@ -30,15 +29,15 @@ function buildMaskTypes(w, h) {
 }
 
 /** 城市灯光使用真实位置与建成区；小光斑沿城市分布，避免连续照亮整片陆地。 */
-function buildLightsTexture() {
+function buildLightsTexture(types) {
   const c = document.createElement('canvas');
-  c.width = LIGHT_W; c.height = LIGHT_H;
+  c.width = TEX_W; c.height = TEX_H;
   const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, LIGHT_W, LIGHT_H);
+  ctx.fillRect(0, 0, TEX_W, TEX_H);
   const rnd = mulberry32(2033511);
 
-  // 预渲染暖/冷两种光斑贴图，避免逐城创建渐变（城市数上万时开销明显）
+  // 两档强度的光斑在同一灰度通道叠加，暖色在着色器中按亮度生成。
   const mkSprite = (stops) => {
     const sp = document.createElement('canvas');
     sp.width = sp.height = 64;
@@ -49,61 +48,83 @@ function buildLightsTexture() {
     sc.fillRect(0, 0, 64, 64);
     return sp;
   };
-  const sprWarm = mkSprite([[0, 'rgba(255,216,146,0.95)'], [0.4, 'rgba(255,200,120,0.20)'], [1, 'rgba(255,190,110,0)']]);
-  const sprCool = mkSprite([[0, 'rgba(255,232,180,0.50)'], [0.4, 'rgba(255,200,120,0.20)'], [1, 'rgba(255,190,110,0)']]);
-  const dot = (x, y, r, warm) => {
-    ctx.drawImage(warm ? sprWarm : sprCool, x - r, y - r, r * 2, r * 2);
+  const bright = mkSprite([[0,'#fff'],[0.2,'#ffffff9c'],[0.48,'#ffffff25'],[1,'#ffffff00']]);
+  const dim = mkSprite([[0,'#ffffff96'],[0.32,'#ffffff45'],[1,'#ffffff00']]);
+  const dot = (x, y, r, intense) => {
+    ctx.drawImage(intense ? bright : dim, x - r, y - r, r * 2, r * 2);
   };
 
   // 真实城市锚点（GeoNames top 12000，按人口对数权重缩放光斑与亮度）
   const nc = decodeNightCities();
   for (let i = 0; i < nc.length; i += 3) {
     const lon = nc[i], lat = nc[i + 1], pw = nc[i + 2];
-    const x = (lon + 180) / 360 * LIGHT_W;
-    const y = (90 - lat) / 180 * LIGHT_H;
-    dot(x, y, 1.25 + pw * 3.2, pw > 0.70);
-    const n = Math.floor(pw * 12);
+    const x = (lon + 180) / 360 * TEX_W;
+    const y = (90 - lat) / 180 * TEX_H;
+    dot(x, y, 1.1 + pw * 2.95, pw > 0.70);
+    const n = Math.floor(pw * 10);
     for (let j = 0; j < n; j++) {
       const a = rnd() * Math.PI * 2, d = rnd() * (2.5 + pw * 3);
-      dot(x + Math.cos(a) * d, y + Math.sin(a) * d, 0.72 + rnd(), false);
+      dot(x + Math.cos(a) * d, y + Math.sin(a) * d, 0.60 + rnd(), false);
     }
   }
 
-  // 真实建成区轮廓（NE 10m urban_areas）：叠加成片暖色光斑，大城市呈现真实城市形状
+  // 真实建成区轮廓（NE 10m urban_areas）叠加到灰度灯光图。
   ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = 'rgba(255,190,110,0.26)';
+  ctx.fillStyle = 'rgba(255,255,255,0.26)';
   for (const poly of getUrbanPolygons()) {
     ctx.beginPath();
     for (const ring of [poly.outer, ...poly.holes]) {
       ring.forEach(([lon, lat], i) => {
-        const x = (lon + 180) / 360 * LIGHT_W, y = (90 - lat) / 180 * LIGHT_H;
+        const x = (lon + 180) / 360 * TEX_W, y = (90 - lat) / 180 * TEX_H;
         i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
       });
       ctx.closePath();
     }
     ctx.fill('evenodd');
   }
-  ctx.globalCompositeOperation = 'source-over';
-  return c;
+  // 复用扫描线分类。R 是陆上灯光，G 是海洋/湖面。分带读取以免同时持有
+  // 第二份全尺寸 RGBA。DataTexture 的第 0 行对应南极，与球体 UV 保持一致。
+  const data = new Uint8Array(TEX_W * TEX_H * 2);
+  const band = 64;
+  for (let y = 0; y < TEX_H; y += band) {
+    const rows = Math.min(band, TEX_H - y);
+    const pixels = ctx.getImageData(0, y, TEX_W, rows).data;
+    for (let j = 0; j < rows; j++) {
+      const row = (y+j)*TEX_W;
+      let i = ((TEX_H-1)*TEX_W - row)*2;
+      for (let x = 0; x < TEX_W; x++) {
+        const type = types[row+x];
+        data[i++] = type === 1 ? pixels[(j*TEX_W+x)*4] : 0;
+        data[i++] = type === 0 || type === 2 ? 255 : 0;
+      }
+    }
+  }
+  const lights = new THREE.DataTexture(data, TEX_W, TEX_H, THREE.RGFormat);
+  lights.wrapS = THREE.RepeatWrapping;
+  lights.generateMipmaps = true;
+  lights.minFilter = THREE.LinearMipmapLinearFilter;
+  lights.magFilter = THREE.LinearFilter;
+  lights.needsUpdate = true;
+  return lights;
 }
 
 // ---------- 可分离双三次重采样 ----------
 const CR = (p0, p1, p2, p3, t) =>
   p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
 
-/** 生成一条轴上的 Catmull-Rom 索引与权重表（与 realElevation 的夹紧规则一致） */
-function axisTable(count, toFrac, n) {
+/** 生成一条轴上的 Catmull-Rom 索引与权重表（同 realElevation，经度环绕、纬度夹紧） */
+function axisTable(count, toFrac, n, wrap = false) {
   const i0 = new Int32Array(count), im = new Int32Array(count);
   const i1 = new Int32Array(count), ip = new Int32Array(count);
   const t = new Float32Array(count);
   for (let k = 0; k < count; k++) {
-    let f = toFrac(k);
-    if (f < 0) f = 0; else if (f > n - 1.0001) f = n - 1.0001;
-    const a = f | 0;
+    const raw = toFrac(k);
+    const f = wrap ? (raw % n + n) % n : Math.min(n-1, Math.max(0, raw));
+    const a = Math.floor(f);
     i0[k] = a; t[k] = f - a;
-    im[k] = a > 0 ? a - 1 : 0;
-    i1[k] = a + 1 < n ? a + 1 : a;
-    ip[k] = a + 2 < n ? a + 2 : n - 1;
+    im[k] = wrap ? (a+n-1)%n : Math.max(0, a-1);
+    i1[k] = wrap ? (a+1)%n : Math.min(n-1, a+1);
+    ip[k] = wrap ? (a+2)%n : Math.min(n-1, a+2);
   }
   return { i0, im, i1, ip, t };
 }
@@ -139,7 +160,7 @@ export async function buildEarthTextures(maxAnisotropy, progress) {
   // 2) 高程场：经向把高程格点行重采样到 4096 列，纬向再对每行做 4 抽头插值
   await progress('正在处理高程', 0.43);
   const g = elevGrid();
-  const xT = axisTable(TEX_W, (x) => (((x + 0.5) / TEX_W * 360 - 180) - ELEV_LON0) / ELEV_DEG, ELEV_W);
+  const xT = axisTable(TEX_W, (x) => (((x + 0.5) / TEX_W * 360 - 180) - ELEV_LON0) / ELEV_DEG, ELEV_W, true);
   const hr = new Float32Array(ELEV_H * TEX_W);
   for (let j = 0; j < ELEV_H; j++) {
     const grow = j * ELEV_W, out = j * TEX_W;
@@ -182,8 +203,8 @@ export async function buildEarthTextures(maxAnisotropy, progress) {
   const tctx = tex.getContext('2d', { willReadFrequently: true });
   const img = tctx.createImageData(TEX_W, TEX_H);
   const d = img.data;
-  let rPrev = evalRow(0);
   let rCur = evalRow(0);
+  let rPrev = rCur;
   let rNext = evalRow(1);
   for (let y = 0; y < TEX_H; y++) {
     const lat = 90 - (y + 0.5) / TEX_H * 180;
@@ -199,8 +220,8 @@ export async function buildEarthTextures(maxAnisotropy, progress) {
       const h = rCur[x];
       const type = landMap[rowOff + x];
       const land = type === 1;
-      const xm = x > 0 ? x - 1 : 0;
-      const xp = x < TEX_W - 1 ? x + 1 : TEX_W - 1;
+      const xm = x > 0 ? x - 1 : TEX_W - 1;
+      const xp = x < TEX_W - 1 ? x + 1 : 0;
       let r, gr, b, shade = 1;
       if (type === 2) {
         r = 20; gr = 71; b = 101;
@@ -280,10 +301,7 @@ export async function buildEarthTextures(maxAnisotropy, progress) {
   map.needsUpdate = true;
 
   await progress('正在绘制城市灯光', 0.83);
-  const lights = new THREE.CanvasTexture(buildLightsTexture());
-  lights.colorSpace = THREE.NoColorSpace;      // 灯光强度按线性数据处理，避免 sRGB 解码把低亮度压没
-  lights.wrapS = THREE.RepeatWrapping;
-  lights.needsUpdate = true;
-
+  const lights = buildLightsTexture(landMap);
+  lights.anisotropy = Math.min(maxAnisotropy, 4);
   return { map, lights };
 }

@@ -323,6 +323,7 @@ export class App {
   onLayerChange(id, on) {
     const s = this.solar;
     switch (id) {
+      case 'urban': s.bodies.get('earth').mat.uniforms.uUrban.value = on; break;
       case 'clouds': s.bodies.get('earth').mat.uniforms.uClouds.value = on; break;
       case 'dayNight': s.bodies.get('earth').mat.uniforms.uDayNight.value = on; break;
       case 'stars':      s.stars.visible = on; break;

@@ -23,61 +23,101 @@ varying vec3 vNormalW;
 varying vec3 vToEye;
 `;
 
-// 轨道地球与地表网格使用相同的掠射光，和外侧大气壳在地平线接合。
+// 地面到视线的夹角越小，穿过的空气越厚。掠射时逐步让散射光替代地表色。
+// 内、外两侧在切线处趋向同一色温。
 const LIMB = /* glsl */`
-vec3 limbLight(float mu, float d, float day) {
-  float rim = pow(1. - mu, 3.25);
-  vec3 air = vec3(0.29,0.56,0.92) * rim * (0.045 + 0.56 * smoothstep(-0.24,0.51,d));
-  return air + vec3(0.55,0.77,0.92) * pow(1. - mu, 12.) * day;
+vec3 skyEdge(float d) {
+  float sun = smoothstep(-0.23,0.52,d);
+  float dusk = exp(-pow(abs(d + 0.018) * 9., 2.));
+  return vec3(0.018,0.036,0.070) + sun * vec3(0.54,0.76,0.91)
+       + dusk * vec3(0.16,0.045,0.006);
+}
+
+vec3 throughAir(vec3 surface, float mu, float d) {
+  float rim = 1. - clamp(mu, 0., 1.);
+  float haze = rim*rim;
+  float day = smoothstep(-0.19,0.43,d);
+  vec3 air = vec3(0.019,0.040,0.085) + day * vec3(0.20,0.44,0.72);
+  vec3 color = mix(surface, air, haze * (0.42 + 0.48 * day));
+  return mix(color, skyEdge(d), pow(rim, 15.));
+}
+
+// 保持暗部不变。云顶、雪面与海上高光接近白色时逐渐压缩，保留纹理。
+vec3 highlights(vec3 color) {
+  vec3 excess = max(color - 0.80, 0.);
+  return min(color, vec3(0.80)) + 0.20 * excess / (excess + 0.20);
 }
 `;
 
 // 整球和大范围地表共用启动时绘制的聚居地灯光，随同一条晨昏线淡入。
 const CITY_LIGHTS = /* glsl */`
 uniform sampler2D uLights;
-vec3 nightLights(vec2 uv, float d) {
-  float lamp = texture2D(uLights, uv).r;
+vec3 nightLights(vec2 uv, float lamp, float d) {
   float night = 1. - smoothstep(-0.24,0.03,d);
-  return mix(vec3(1.,0.45,0.14), vec3(1.,0.83,0.50), lamp)
-       * (1. - exp(-lamp * 2.4)) * night;
+  // 复用更粗一级的纹理估计密集光源周围的散射，保留单个城市的亮芯。
+  float glow = texture2D(uLights, uv, 2.).r;
+  vec3 core = mix(vec3(1.,0.54,0.23), vec3(1.,0.88,0.66), sqrt(lamp))
+            * (1. - exp(-lamp * 3.6));
+  return (core + vec3(0.32,0.155,0.056) * glow * (1. - lamp)) * night;
 }
 `;
 
 export const EARTH_FRAG = /* glsl */`
-${LIMB}
 ${SURFACE}
+${LIMB}
 ${WEATHER}
 ${CITY_LIGHTS}
 uniform sampler2D uMap;
 uniform bool uClouds;
+uniform bool uUrban;
 uniform bool uDayNight;
+uniform float uCloudRadius;
+varying vec3 vEast;
+varying vec3 vPosL;
+
+// 以地球半径为单位，从地表向太阳发射射线，与云壳相交。转成经纬度时
+// 只求相对经差，让跨日界线的采样保持连续。极点附近经圈随纬度收缩。
+float cloudShadow(vec3 n, float d) {
+  if (!uClouds || !uDayNight || d <= 0.) return 0.;
+  vec3 east = normalize(vEast);
+  vec3 north = cross(n,east);
+  vec3 p = normalize(vPosL);
+  float c = length(p.xz);
+  float t = sqrt(d*d + uCloudRadius*uCloudRadius - 1.) - d;
+  float up = 1. + t*d;
+  float meridian = t*dot(north,uSunDir);
+  float dx = atan(t*dot(east,uSunDir), up*c - meridian*p.y);
+  float y = (up*p.y + meridian*c) / uCloudRadius;
+  vec2 uv = vec2(vUv.x + dx / (2.*PI), 0.5 + asin(clamp(y,-1.,1.)) / PI);
+  return cloudsAt(uv) * smoothstep(0.,0.09,d);
+}
 void main() {
   #include <logdepthbuf_fragment>
   vec3 n = normalize(vNormalW);
   vec3 v = normalize(vToEye);
-  vec3 l = uSunDir;
   float mu = clamp(dot(n, v), 0., 1.);
-  float d = uDayNight ? dot(n,l) : 0.85;
+  float d = uDayNight ? dot(n,uSunDir) : 0.85;
   float day = smoothstep(-0.13, 0.25, d);
   vec3 tex = texture2D(uMap, vUv).rgb;
-  float sea = smoothstep(0.06, 0.135, tex.b-tex.g);
-  float shadow = uClouds ? cloudsAt(vUv + vec2(0.00085, -0.00064)) : 0.;
-  float diffuse = pow(max(d, 0.), 0.53);
-  vec3 ground = tex * (0.018 + 0.15 * day + 0.95 * diffuse);
-  ground *= 1. - 0.45 * shadow;
-  ground *= mix(vec3(1.), vec3(0.93, 0.97, 1.02), sea);
-  float glint = max(0., dot(n, normalize(v + l)));
-  ground += vec3(0.88,0.93,1.) * sea * (1. - shadow) * smoothstep(0.,0.21,d)
-          * (0.22*pow(glint, 250.) + 0.14*pow(glint, 42.));
-  // 薄暮及夜间城市，光斑随太阳落下逐渐显现。
-  vec3 cities = nightLights(vUv, d);
-  float dusk = exp(-pow(abs(d + 0.01) * 8., 2.));
-  vec3 atmo = vec3(0.011,0.026,0.066) * (1. - day)
-            + vec3(0.038,0.081,0.147) * day
-            + vec3(0.12,0.05,0.020) * dusk;
-  float rim = pow(1. - mu, 3.25);
-  vec3 col = ground + cities + atmo * (0.78 + 0.95*rim) + limbLight(mu, d, day);
-  gl_FragColor = vec4(col, uFade);
+  vec2 mask = texture2D(uLights, vUv).rg;
+  float sea = mask.g;
+  float shadow = cloudShadow(n, d);
+  float diffuse = pow(max(0., d), 0.56);
+  vec3 ground = tex * (0.058 + 0.14 * day + 0.91 * diffuse);
+  ground *= 1. - 0.54 * shadow;
+  ground *= mix(vec3(1.), vec3(0.80, 0.95, 1.06), sea);
+  // 海面反射来自日光的镜像方向。昼夜关闭时只看底色。
+  if (uDayNight && d > 0.) {
+    float glint = clamp(dot(n, normalize(v + uSunDir)), 0., 1.);
+    float rough = 0.26*pow(glint, 320.) + 0.12*pow(glint, 58.);
+    ground += vec3(1.,0.98,0.93) * sea * (1. - shadow) * smoothstep(0.,0.18,d) * rough;
+  }
+  float dusk = exp(-pow(abs(d + 0.01) * 9., 2.));
+  vec3 scatter = mix(vec3(0.009,0.019,0.046), vec3(0.031,0.078,0.145), day)
+               + vec3(0.105,0.042,0.014) * dusk;
+  vec3 cities = uUrban ? nightLights(vUv, mask.r, d) : vec3(0.);
+  vec3 col = highlights(ground + cities + scatter);
+  gl_FragColor = vec4(throughAir(col, mu, d), uFade);
 }
 `;
 
@@ -119,36 +159,45 @@ void main() {
   vec3 color = texture2D(uMap,vUv).rgb;
   if (uLightWeight > 0.) {
     vec2 uv = vUv * uLightUV.xy + uLightUV.zw;
-    color += uLightWeight * nightLights(uv, d);
+    color += uLightWeight * nightLights(uv, texture2D(uLights,uv).r, d);
   }
-  color *= 1. - mist * 0.48;
-  color += mist * vec3(0.055,0.12,0.24) * (0.06 + 0.84 * day);
-  gl_FragColor = vec4(color + limbLight(mu, d, day), uFade);
+  color *= 1. - mist * 0.22;
+  color += mist * vec3(0.025,0.06,0.13) * (0.06 + 0.84 * day);
+  gl_FragColor = vec4(throughAir(color, mu, d), uFade);
 }
 `;
 
 export const CLOUD_FRAG = /* glsl */`
 ${SURFACE}
 ${WEATHER}
+${LIMB}
 uniform bool uDayNight;
+varying vec3 vEast;
+varying vec3 vPosL;
 void main(){
   #include <logdepthbuf_fragment>
   vec3 n = normalize(vNormalW);
-  float mu = max(0., dot(n, normalize(vToEye)));
+  float mu = clamp(dot(n, normalize(vToEye)),0.,1.);
   float d = uDayNight ? dot(n, uSunDir) : 0.85;
   float density = cloudsAt(vUv);
-  float brightness = max(d,0.);
-  vec3 light = vec3(0.038,0.073,0.135) + vec3(0.85,0.86,0.88) * sqrt(brightness)
-             + vec3(0.23,0.12,0.055) * exp(-pow(abs(d-0.055) * 7., 2.));
-  vec3 color = light * (0.78 + density * 0.38) + vec3(0.13,0.2,0.35) * (1. - mu) * brightness;
-  float alpha = smoothstep(0.01, 0.95, density) * (0.18 + 0.77 * smoothstep(-0.18,0.21,d));
-  gl_FragColor = vec4(color, alpha * uFade);
+  // 用朝阳方向的邻近云量估计云脊受光，薄云透出海陆，厚云保留灰蓝阴面。
+  vec3 east = normalize(vEast);
+  vec2 stepUV = vec2(dot(east,uSunDir) / max(0.2,length(vPosL.xz)),
+                     2. * dot(cross(n,east),uSunDir)) * 0.00094;
+  float ridge = uDayNight ? density - cloudsAt(vUv + stepUV) : 0.;
+  float sun = sqrt(max(0.,d));
+  vec3 light = vec3(0.038,0.071,0.132) + vec3(0.91,0.91,0.89) * sun
+             + vec3(0.30,0.14,0.061) * exp(-pow(abs(d-0.037) * 9., 2.));
+  vec3 color = light * (0.83 + density * 0.31 + 0.41 * ridge);
+  float alpha = smoothstep(0.018, 0.98, density) * (0.22 + 0.75 * smoothstep(-0.18,0.21,d));
+  gl_FragColor = vec4(throughAir(highlights(color), mu, d), alpha * uFade);
 }
 `;
 
 // 背面球壳：视线到球心的垂距决定散射强度，主体本身负责深度遮挡。
 export const ATMOSPHERE_FRAG = /* glsl */`
 ${SURFACE}
+${LIMB}
 uniform bool uDayNight;
 uniform float uShell;
 void main() {
@@ -158,10 +207,10 @@ void main() {
   float cs = dot(n, v);
   float altitude = max(0., uShell * sqrt(max(0., 1. - cs*cs)) - 1.);
   float d = uDayNight ? dot(normalize(n-v*cs),uSunDir) : 0.8;
-  float day = smoothstep(-0.28,0.52,d);
-  vec3 glow = vec3(0.082,0.29,0.63) * exp(-altitude*58.)
-            + vec3(0.54,0.79,1.) * exp(-altitude*202.);
-  glow += vec3(0.08,0.2,0.45) * exp(-altitude*23.) * 0.145;
-  gl_FragColor = vec4(glow * (0.095 + 0.76 * day), uFade);
+  vec3 radiance = skyEdge(d);
+  vec3 bands = vec3(0.10,0.34,0.64) * exp(-altitude*78.)
+             + vec3(0.88,0.61,0.29) * exp(-altitude*226.)
+             + vec3(0.02,0.05,0.07) * exp(-altitude*29.);
+  gl_FragColor = vec4(radiance * bands, uFade);
 }
 `;

@@ -25,6 +25,8 @@ import { buildSkyTextures } from './skyTextures.js';
 import { EARTH_FRAG, CLOUD_FRAG, ATMOSPHERE_FRAG } from '../shaders/earth.glsl.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
+// 云层高度是视觉近似。几何壳与地面向日投影共用半径比。
+const CLOUD_RADIUS = 1.002;
 
 // 星空与远景光点的裁剪坐标可达 10^15 米。部分软件光栅器在插值 UV 时
 // 会丢失 1/w 的精度，露出三角形边界。先按米保存对数深度，再把齐次
@@ -239,6 +241,7 @@ export class SolarScene {
     if (isEarth) Object.assign(uniforms, {
       uMap: { value: this.earthTex }, uLights: { value: this.earthLights },
       uWeather: { value: this.weather }, uClouds: { value: true },
+      uCloudRadius: { value: CLOUD_RADIUS }, uUrban: { value: true },
       uDayNight: { value: true }, uFade: { value: 1 }
     });
     else Object.assign(uniforms, {
@@ -306,7 +309,7 @@ export class SolarScene {
       }
 
       if (body.id === 'earth') {
-        rec.clouds = this.buildShell(rec, 1.003, CLOUD_FRAG);
+        rec.clouds = this.buildShell(rec, CLOUD_RADIUS, CLOUD_FRAG);
         rec.atmosphere = this.buildShell(rec, 1.14, ATMOSPHERE_FRAG, true);
         // 云和大气并不随基础球一起隐去；切换地表时保留云带的实际位置与漂移。
         rec.clouds.material.uniforms.uFade = { value: 1 };
