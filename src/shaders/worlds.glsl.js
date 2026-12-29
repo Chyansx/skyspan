@@ -350,26 +350,86 @@ vec3 crateredWorld(vec3 p, vec3 n, float pixel, out vec3 normal) {
 #endif
 `;
 
+// 断层、裸冰和碎石都用本体坐标取样。双叶彗核的两个分层中心彼此独立。
+export const COMET_CRUST = /* glsl */`
+#if BODY_TYPE == 8
+float rubble(vec3 p,float px,inout vec3 slope) {
+  float tone = 0., freq = 17.;
+  for (int i=0;i<4;i++) {
+    if (px*freq>.39) break;
+    vec3 q = p*freq+uSeed;
+    vec3 seed = mineralHash(floor(q));
+    vec3 d = fract(q)-.5-.204*(seed-.5);
+    float sz = .104+.204*seed.z;
+    // 碎块露出多个倾角不同的破面，遮蔽集中在接地的一侧。
+    vec3 axis = normalize(vec3(.27+seed.x,.49-seed.y,seed.z-.53));
+    vec3 side = normalize(cross(axis,vec3(0.,1.,0.)));
+    vec3 top = cross(side,axis);
+    vec3 corner = vec3(dot(d,axis),dot(d,side),dot(d,top));
+    vec3 box = abs(corner)*vec3(1.,1.36,1.15);
+    float len = length(d);
+    vec3 edge = box.x>box.y ? sign(corner.x)*axis : 1.36*sign(corner.y)*side;
+    if (box.z>max(box.x,box.y)) edge = 1.15*sign(corner.z)*top;
+    float r = mix(len,max(max(box.x,box.y),box.z),.69)/sz;
+    float fade = (1.-smoothstep(.14,1.15,px*freq/sz))*smoothstep(.11,.51,seed.x);
+    float face = 1.-smoothstep(.27,.83,r);
+    float contact = smoothstep(.39,.83,r)-smoothstep(.83,1.08,r);
+    tone += fade*((.076+.106*seed.y)*face-.074*contact);
+    slope -= fade*mix(d/max(.001,len),edge,.69)*(.38*stepSlope(.18,.93,r));
+    freq *= 2.29;
+  }
+  return tone;
+}
+vec3 cometRock(vec3 pos,vec3 n,out vec3 normal) {
+  bool binary = uId==ID_67P;
+  float pixel = pixelSpan(pos);
+  vec3 rock = pos+vec3(uSeed*.083,-2.31,1.);
+  vec3 bed,block,scree,grit,grains;
+  float mass = reliefFbm(rock,2.37,4,pixel,bed);
+  float flake = reliefFbm(rock+.036*mass,9.6,4,pixel,block);
+  float stone = reliefFbm(rock+.006*flake,37.,4,pixel,scree);
+  float grain = reliefFbm(rock,134.,4,pixel,grit);
+  float dust = reliefFbm(rock,422.,3,pixel,grains);
+  float neck = binary ? 1.-smoothstep(.069,.28,abs(pos.x-.21+.065*mass)) : 0.;
+  float smoothFloor = smoothstep(-.14,.36,.74*neck-.89*mass+.41*flake+.18*stone-.066);
+  float cliff = smoothstep(-.23,.19,mass-.48*flake+.22*stone)*(1.-.68*neck);
+  // 每套层理从局部中心向外弯曲，断裂处沿不同的坡向剥落。
+  vec3 lobe = binary ? mix(vec3(-.455,-.196,0.),vec3(.907,.259,.043),smoothstep(.078,.41,pos.x)) : vec3(.23,.13,-.104);
+  vec3 scale = binary ? vec3(.86,1.08,.94) : uId==ID_HALLEY ? vec3(.58,1.,1.) : vec3(1.,.79,1.12);
+  vec3 radius = (pos-lobe)*scale;
+  vec3 axis = normalize(radius)*scale;
+  float layer = length(radius)+.041*mass+.016*flake+.003*stone;
+  float a = layer*118.+.71*sin(layer*42.);
+  float sharp = 1.-smoothstep(.005,.023,pixel);
+  float ledges = sharp*(.49*sin(a)+.33*cos(2.11*a)+.18*sin(3.14*a));
+  float edge = sharp*(.49*cos(a)-.69*sin(2.11*a)+.565*cos(3.14*a));
+  float fracture = abs(flake-.079*mass+.045*stone);
+  float fissure = 1.-smoothstep(.003,.044+pixel*7.,fracture);
+  float crack = fissure*(1.-smoothstep(.005,.032,pixel))*cliff*smoothstep(-.16,.26,stone+.53*mass);
+  vec3 chip = vec3(0.);
+  float rubbleTone = rubble(pos,pixel,chip);
+  float talus = .36+.64*smoothstep(-.24,.23,.16*stone+.35*mass+.43*flake);
+  float texturePower = .89-.63*smoothFloor+.27*cliff;
+  vec3 slope = .027*bed + texturePower*(.0096*block+.0026*scree+.00069*grit+.00021*grains);
+  slope -= .0054*block*(2.*smoothstep(-.069,.069,flake)-1.)*cliff;
+  slope += .393*cliff*edge*(axis+.041*bed+.016*block) + talus*chip;
+  normal = normalize(n-worldSlope(n,slope));
+  vec3 shale = uId==ID_ENCKE ? vec3(.355,.302,.267) : vec3(.316,.29,.269);
+  vec3 silt = uId==ID_HALLEY ? vec3(.46,.428,.395) : vec3(.559,.529,.488);
+  vec3 surface = mix(shale,silt,.29+.65*smoothFloor);
+  float exposed = smoothstep(.36,.91,mass+.52*flake+.29*stone+.21*grain)*cliff;
+  surface += texturePower*(.118*stone+.134*grain+.161*dust)+.085*flake;
+  surface += (.14*ledges+.047)*cliff+talus*rubbleTone;
+  surface += (.058*grain+.086*dust)*smoothFloor;
+  surface = mix(surface,vec3(.671,.676,.662)+.21*grain,exposed*.75);
+  return surface*(1.-.286*crack);
+}
+#endif
+`;
+
 export const SMALL_WORLDS = /* glsl */`
   #elif BODY_TYPE == 8
-    // 彗核：分层的断崖、暴露的冰和较平坦的积尘区。
-    vec3 rock = vPosL + uSeed*0.37;
-    float pixel = pixelSpan(vPosL);
-    vec3 bed, grit;
-    float terrainN = reliefFbm(rock,2.2,4,pixel,bed);
-    float fissure = ridged(rock*5.2 + 0.96*terrainN, 4);
-    float cracks = smoothstep(0.77,0.98,fissure);
-    float pebble = reliefFbm(vPosL,54.,3,pixel,grit);
-    float silt = smoothstep(0.28,0.70, 0.54 - 0.72*terrainN + 0.22*pebble);
-    float angle = 53.*vPosL.z + 17.*vPosL.x + 3.8*terrainN + fissure;
-    float seam = sin(angle);
-    vec3 layer = cos(angle)*(vec3(17.,0.,53.)+3.8*bed);
-    vec3 rockSlope = 0.019*bed + (1.-0.82*silt)*(0.00059*grit+0.00036*layer);
-    litNormal = normalize(n - worldSlope(n,rockSlope));
-    float ice = smoothstep(0.34,0.84,0.38*pebble + terrainN + 0.18*cracks);
-    col = mix(vec3(0.28,0.261,0.245),vec3(0.60,0.57,0.52),0.22+0.69*silt+0.15*seam);
-    col *= 0.97 + 0.35*pebble - 0.32*cracks;
-    col = mix(col,vec3(0.66,0.65,0.63),ice*0.52);
+    col = cometRock(vPosL,n,litNormal);
   #elif BODY_TYPE == 9
     // 冰壳卫星。用球面上的扭曲等值线产生多代交叠断裂，不依赖经纬图的极点。
     bool europa = uId == ID_EUROPA;

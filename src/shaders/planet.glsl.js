@@ -2,7 +2,7 @@ import { SOLAR_SURFACE, CORONA } from './sun.glsl.js';
 import { NOISE_GLSL } from './noise.glsl.js';
 import { HEIGHT_FIELD, MEASURED_ROCKS, CRATER_DETAIL } from './relief.glsl.js';
 import { CLOUD_DECKS } from './cloudDecks.glsl.js';
-import { BUMP, IMPACT_SHAPES, ROCKY_WORLDS, SMALL_WORLDS } from './worlds.glsl.js';
+import { BUMP, COMET_CRUST, IMPACT_SHAPES, ROCKY_WORLDS, SMALL_WORLDS } from './worlds.glsl.js';
 
 import { BODY_UIDS } from '../data/figures.js';
 
@@ -23,6 +23,10 @@ export const PLANET_VERT = /* glsl */`
 ${HEIGHT_FIELD}
 ${SURFACE_IDS}
 ${IMPACT_SHAPES}
+#endif
+#ifdef AXIAL_UV
+uniform mat4 uLightMatrix;
+varying vec3 vLightCoord;
 #endif
 #ifdef MEASURED
 uniform float uRadius;
@@ -52,6 +56,9 @@ void main(){
     }
   #elif defined(USE_ROCK_OFFSET)
     point *= 1.+rockOffset(normalize(position),uv);
+  #endif
+  #ifdef AXIAL_UV
+    vLightCoord = (uLightMatrix*vec4(point,1.)).xyz*.5+.5;
   #endif
   vec4 mv = modelViewMatrix * vec4(point,1.0);
   vToEye = -mv.xyz * mat3(viewMatrix);
@@ -100,6 +107,25 @@ ${HEIGHT_FIELD}
 ${CRATER_DETAIL}
 ${MEASURED_ROCKS}
 ${ROCKY_WORLDS}
+${COMET_CRUST}
+#ifdef AXIAL_UV
+uniform sampler2D uShadowDepth;
+uniform float uCast;
+varying vec3 vLightCoord;
+float bodySun(float cosine) {
+  if (uCast<=0. || cosine<=0.) return 1.;
+  vec2 texel = 1./vec2(textureSize(uShadowDepth,0));
+  float bias = .000093;
+  float light = 0.;
+  for (int i=-1; i<=1; ++i) {
+    for (int j=-1; j<=1; ++j) {
+      float d = texture2D(uShadowDepth,vLightCoord.xy+vec2(i,j)*texel).r;
+      light += smoothstep(-.00035,.000072,d-vLightCoord.z+bias);
+    }
+  }
+  return mix(1.,.067+.933*light/9.,uCast);
+}
+#endif
 ${CLOUD_DECKS}
 ${SOLAR_SURFACE}
 #ifdef RINGED
@@ -150,6 +176,9 @@ ${SMALL_WORLDS}
   #if BODY_TYPE == 0 || BODY_TYPE == 7 || (BODY_TYPE >= 8 && BODY_TYPE != 11)
     float terrain = pow(max(0.,dot(litNormal,l)),0.56);
     light = 0.023 + smoothstep(-0.015,0.06,ndl) * (0.24*day+0.9*terrain);
+    #ifdef AXIAL_UV
+      light *= bodySun(ndl);
+    #endif
     #ifdef MEASURED
       #ifdef DAWN
         light = light*(1.-.67*ground.shadow)+.038*day;

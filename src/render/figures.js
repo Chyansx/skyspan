@@ -31,6 +31,16 @@ function deform(body, x, y, z, point) {
   for (let f = 2; f <= 32; f *= 2) {
     roughness += noise.noise(f*x + seed, f*y, f*z) * 2/f;
   }
+  if (body.type === 'comet') {
+    // 按成层的硬壳与易剥落的断面切出平台，轮廓与受光投影共用这些顶点。
+    const layer = noise.noise(3.3*x+seed,2.6*y,3.8*z);
+    const breakage = noise.noise(8*x,8*y+seed,8*z);
+    roughness = .65*roughness+.29*Math.tanh(8*layer+1.7*breakage)-.25*Math.abs(breakage);
+    if (body.id === '67p') {
+      const hollow = Math.hypot(x+.38,y-.31,z+.90) + .093*breakage;
+      roughness -= .68*(1-Math.tanh((hollow-.296)*19))*.5;
+    }
+  }
   const r = 1 + relief * Math.max(-1, Math.min(1, roughness));
   let waist = 1, bend = 0;
   // 以连续截面刻画 67P 的两叶与颈部、哈雷彗核的非对称长轴。
@@ -40,6 +50,9 @@ function deform(body, x, y, z, point) {
   } else if (body.id === 'halley') {
     waist = 1 - 0.25 * bell((x-0.26)/0.29) - 0.18*x;
     bend = 0.21*(x*x-0.3);
+  } else if (body.id === 'encke') {
+    waist = 1.02-.13*bell((x+.35)/.44)+.083*z;
+    bend = -.108*x*z;
   }
   let py = y*polar*r*waist + bend;
   // 目录的低分辨率轮廓保留灶神星南极凹陷，近景由测高格网直接置换。

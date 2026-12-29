@@ -19,6 +19,7 @@ import {
 import { buildEarthTextures } from './earthTexture.js';
 import { bodySeed } from '../core/random.js';
 import { BASINS, BODY_UIDS, FIGURES, GIANT_AXES } from '../data/figures.js';
+import { BodyShadow, shadowUniforms } from './bodyShadow.js';
 import { bodyGeometry } from './figures.js';
 import { ringUniforms } from './rings.js';
 import { sampleLunarOrbit } from './lunarOrbit.js';
@@ -249,6 +250,8 @@ export class SolarScene {
       uniforms.uResolution = { value: new THREE.Vector2(spec.w,spec.h) };
       uniforms.uTerrain = { value: 0 };
     }
+    const irregular = !spec && !!FIGURES[body.id];
+    if (irregular) Object.assign(uniforms,shadowUniforms());
     const dawn = body.id === 'ceres' || body.id === 'vesta';
     if ([0,9,12].includes(type) && !dawn) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: 0}});
     if (type === 0 && !spec) uniforms.uBasin = { value: new THREE.Vector4(...(BASINS[body.id] || [0,0,0,0])) };
@@ -273,7 +276,7 @@ export class SolarScene {
     return new THREE.ShaderMaterial({
       name: isEarth ? 'Earth' : 'Planet' + type,
       vertexShader: PLANET_VERT, fragmentShader: isEarth ? EARTH_FRAG : PLANET_FRAG,
-      defines: { BODY_TYPE: type, MEASURED: !!spec, DAWN: dawn, RINGED: !!body.ring, AXIAL_UV: !spec && !!FIGURES[body.id] }, uniforms
+      defines: { BODY_TYPE: type, MEASURED: !!spec, DAWN: dawn, RINGED: !!body.ring, AXIAL_UV: irregular }, uniforms
     });
   }
 
@@ -678,6 +681,10 @@ export class SolarScene {
         }
       }
       rec.mesh.visible = visible;
+      if (mat.uniforms.uCast) {
+        mat.uniforms.uCast.value = focusId===rec.body.id && visible && root.visible
+          ? THREE.MathUtils.smoothstep(r,32,101) : 0;
+      }
       if (rec.ring) rec.ring.visible = visible;
       if (rec.clouds) {
         const altitude = dist - rec.body.radius;
@@ -805,5 +812,12 @@ export class SolarScene {
     }
   }
 
-  render() { this.renderer.render(this.scene, this.camera); }
+  render() {
+    const focus = this.bodies.get(this.focusOrbit);
+    if (focus?.mat.uniforms.uCast?.value) {
+      this.shadow ??= new BodyShadow(this.renderer);
+      this.shadow.update(focus);
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
 }
