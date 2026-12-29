@@ -1,0 +1,235 @@
+// 测高格网只提供高度。轮廓、东西与南北坡向、局部遮光在场景中实时求取。
+export const HEIGHT_FIELD = /* glsl */`
+#ifdef MEASURED
+uniform sampler2D uHeights;
+uniform vec3 uHeightScale;
+uniform float uTerrain;
+uniform vec2 uResolution;
+
+float heightKm(vec2 uv, float level) {
+  return dot(textureLod(uHeights,uv,level).rg,uHeightScale.xy) + uHeightScale.z;
+}
+#endif
+`;
+
+// 微坑只在能分辨它的距离出现。每个单元的坑口投到局部切平面，
+// 按坑底、环壁的剖面求解析梯度，光源改变时两侧坡面随之明暗互换。
+export const CRATER_DETAIL = /* glsl */`
+#if BODY_TYPE == 0 || BODY_TYPE == 7 || BODY_TYPE == 8 || BODY_TYPE == 9 || BODY_TYPE == 12
+vec3 mineralHash(vec3 c) {
+  c = fract(c*vec3(.1031,.11369,.13787));
+  c += dot(c,c.yxz+19.19);
+  return fract((c.xxy+c.yzz)*c.zyx);
+}
+float smallPits(vec3 p, float freq, float pixel, inout vec3 slope) {
+  float tone = 0.;
+  for(int i=0; i<4; i++) {
+    if(pixel*freq > .33) break;
+    vec3 q = p*freq + vec3(uSeed,1.47*uSeed,41.5+uSeed);
+    vec3 rand = mineralHash(floor(q));
+    vec3 d = fract(q)-.5-.248*(rand-.5);
+    float z = dot(p,d);
+    vec3 side = d-p*z;
+    float r = length(side);
+    float size = .118+.151*rand.z;
+    float s = r/size;
+    // 影响半径和深度均限制在单元内部，边界处颜色和梯度都回到零。
+    float fade = (1.-smoothstep(.046,.177,abs(z)))*(1.-smoothstep(.18,1.18,pixel*freq/size));
+    float lip = smoothstep(.64,.93,s) - smoothstep(.93,1.22,s);
+    float bowl = 1.-smoothstep(.22,.94,s);
+    float gradient = .09*stepSlope(.22,.94,s) + .028*(stepSlope(.64,.93,s)-stepSlope(.93,1.22,s));
+    slope += fade*side*gradient/max(.001,r);
+    tone += fade*(.055*lip-.076*bowl+.027*rand.x*(1.-smoothstep(1.,1.22,s)));
+    freq *= 2.17;
+  }
+  return tone;
+}
+#endif
+`;
+
+export const MEASURED_ROCKS = /* glsl */`
+#ifdef MEASURED
+// 视场小于测高格距时用四次双线性读取完成三次 B 样条插值。梯度由
+// 球面等距的剖面差值计算，避免近景按屏幕四像素一组复制法线。
+float smoothKm(vec2 uv, float level, float zoom) {
+  if (zoom<=0.) return heightKm(uv,level);
+  vec2 q = uv*uResolution-.5;
+  vec2 f = fract(q), g = 1.-f;
+  vec2 a = g*g*g/6., d = f*f*f/6.;
+  vec2 b = (4.-6.*f*f+3.*f*f*f)/6.;
+  vec2 c = (4.-6.*g*g+3.*g*g*g)/6.;
+  vec2 lo = (floor(q)-.5+b/(a+b))/uResolution;
+  vec2 hi = (floor(q)+1.5+d/(c+d))/uResolution;
+  vec2 w = c+d;
+  float row0 = mix(heightKm(lo,0.), heightKm(vec2(hi.x,lo.y),0.),w.x);
+  float row1 = mix(heightKm(vec2(lo.x,hi.y),0.),heightKm(hi,0.),w.x);
+  return mix(heightKm(uv,level),mix(row0,row1,w.y),zoom*.77);
+}
+
+struct Landform {
+  float km;
+  float edge;
+  float local;
+  float slope;
+  float shadow;
+  vec3 gradient;
+};
+Landform landform(vec3 p, vec3 n, float pixel) {
+  Landform field = Landform(0.,0.,0.,0.,0.,vec3(0.));
+  if (uTerrain<=0.) return field;
+  vec3 east = normalize(vEast-n*dot(n,vEast));
+  vec3 north = cross(n,east);
+  float cosLat = max(.032,length(p.xz));
+  float stepAngle = 2.*PI/uResolution.x;
+  float level = max(0.,log2(max(1.,pixel/stepAngle))-.4);
+  float near = 1.-smoothstep(.25,.87,pixel/stepAngle);
+  float interval = stepAngle * (.83-.24*near) * exp2(level);
+  float km = uRadius*.001*interval;
+  vec2 inc = interval/vec2(2.*PI*cosLat,PI);
+  float height = smoothKm(vUv,level,near);
+  float e = smoothKm(vUv+vec2(inc.x,0.),level,near);
+  float w = smoothKm(vUv-vec2(inc.x,0.),level,near);
+  float y = smoothKm(vUv+vec2(0.,inc.y),level,near);
+  float s = smoothKm(vUv-vec2(0.,inc.y),level,near);
+  field.km = height*uTerrain;
+  // 远近地势差区分低谷和山脊。局部低地不会仅因绝对海拔高就被当作高地。
+  field.local = (height-heightKm(vUv,max(4.3,level+1.1)))*uTerrain;
+  field.gradient = .5*uTerrain*((e-w)*east+(y-s)*north)/km;
+  field.slope = length(field.gradient);
+  field.edge = clamp((4.*height-e-w-y-s)/km,-.48,.48)*uTerrain;
+  // 朝向太阳的离散地平线。由近及远增加步长，逐步扣除球面曲率带来的落差。
+  // 仅在低太阳高度角求取，近极区避免跨越退化的经纬投影。
+  float sun = dot(n,uSunDir);
+  if (sun<.52 && sun>-.055 && cosLat>.06) {
+    vec2 toSun = normalize(vec2(dot(east,uSunDir),dot(north,uSunDir)));
+    float highest = -.08, dist = 1.27;
+    for (int i=0; i<8; ++i) {
+      float h = heightKm(vUv+inc*dist*toSun,level+max(0.,float(i)-3.)*.44);
+      float grade = (h-height-.045)/(km*dist) - .5*interval*dist;
+      highest = max(highest,grade);
+      dist *= 1.78;
+    }
+    float elevation = sun/sqrt(max(.01,1.-sun*sun));
+    field.shadow = smoothstep(-.014,.043,highest-elevation)*uTerrain
+                 * smoothstep(.06,.18,cosLat)*(1.-smoothstep(.36,.52,sun));
+  }
+  return field;
+}
+
+// 用本体经纬定义几个低反照率区域的近似范围。经纬从三维方向求得，
+// 非测量的颜色与小于格距的起伏始终在同一坐标系随行星自转。
+float province(vec3 p, vec2 center, vec2 radii, float angle) {
+  vec2 v = radians(center);
+  vec3 axis = vec3(cos(v.x)*cos(v.y),sin(v.y),-sin(v.x)*cos(v.y));
+  vec3 e = vec3(-sin(v.x),0.,-cos(v.x));
+  vec3 north = cross(axis,e);
+  vec2 d = vec2(dot(p,e),dot(p,north));
+  float c = cos(angle), s = sin(angle);
+  vec2 uv = vec2(c*d.x+s*d.y,c*d.y-s*d.x) / sin(radians(radii));
+  return length(uv) + 3.*max(0.,.35-dot(axis,p));
+}
+
+#if BODY_TYPE == 7
+vec3 martian(vec3 p, vec3 n, Landform f, float pixel, out vec3 normal) {
+  vec3 high, grit, dust;
+  float large = fbm(p*3.7+4.31,5);
+  float desert = fbm(p*8.2+vec3(.47*large,-.29*large,3.1),4);
+  float outcrop = reliefFbm(p+desert*.008,23.,4,pixel,high);
+  float sand = reliefFbm(p+.012*large,94.,4,pixel,grit);
+  float grain = reliefFbm(p,303.,3,pixel,dust);
+  vec3 q = normalize(p+vec3(desert,large,outcrop)*.093);
+  // 大瑟提斯、阿西达利亚平原、南半球玄武岩带和地狱盆地的浅色沉积。
+  float syrtis = min(province(q,vec2(69.,8.),vec2(13.,22.),.16),
+                     province(q,vec2(57.,-10.),vec2(25.,13.),.07));
+  float acidalia = min(province(q,vec2(-25.,45.),vec2(24.,20.),-.42),
+                       province(q,vec2(-18.,23.),vec2(10.,17.),.31));
+  float mare = min(province(q,vec2(-14.,-25.),vec2(42.,16.),.25),
+                   province(q,vec2(-117.,-39.),vec2(49.,18.),.04));
+  mare = min(mare,province(q,vec2(141.,-20.),vec2(43.,19.),-.25));
+  float hellas = 1.-smoothstep(.8,1.15,province(q,vec2(69.,-42.),vec2(26.,19.),-.13));
+  float basalt = min(min(syrtis,acidalia),mare)+.18*desert+.094*outcrop+.037*sand;
+  float dark = (1.-smoothstep(.41,1.14,basalt))*(1.-hellas);
+  float valley = smoothstep(.48,2.7,-f.local-.14*desert);
+  float crest = smoothstep(.26,2.26,f.local);
+  float floor = smoothstep(-4.6,-.6,f.km);
+  float summit = smoothstep(3.,12.,f.km);
+  float rough = smoothstep(.017,.168,f.slope);
+  float rock = dark*.81 + .092*rough + .145*summit+.68*valley;
+  vec3 col = mix(vec3(.657,.315,.161),vec3(.946,.653,.398),
+                 .465+.35*desert+.39*large+.37*hellas-.175*floor+.21*crest);
+  col = mix(col,vec3(.326,.245,.203)+vec3(.084,.053,.03)*large,clamp(rock,0.,.96));
+  float strata = sin(2.73*f.km+1.87*outcrop+2.1*desert+1.34*sand);
+  col += .078*outcrop+.066*sand+.05*grain+.012*rough*strata;
+  // 水手谷的谷壁和火山山麓周围保留风化后较暗的沟槽。
+  col *= clamp(1.+.54*f.edge-.068*rough+.047*desert,.64,1.29);
+  float spiral = atan(p.z,p.x) + 14.*length(p.xz)+desert*.59;
+  float r = length(p.xz)+.045*desert+.014*outcrop+.025*p.x;
+  float limit = p.y > 0. ? .238 : .202;
+  float cap = 1.-smoothstep(limit-.037,limit+.026,r);
+  float ridge = .5+.5*sin(spiral*8.+3.*outcrop);
+  float frost = cap*(.93-.38*ridge*smoothstep(.07,.28,r)+.138*sand);
+  col = mix(col,vec3(.952,.945,.904)+f.edge*.36,clamp(frost,0.,1.));
+  vec3 pits = vec3(0.);
+  float wear = (.13+.32*floor+.36*smoothstep(-.27,.52,-p.y))*(1.-.97*cap)*(1.-.61*summit);
+  float pitsMask = (1.-.76*rough)*(1.-.85*valley);
+  col += smallPits(p,133.,pixel,pits)*wear*pitsMask;
+  vec3 fine = (high*.00152+grit*.00052+dust*.000111)*(.66+rough)+pits*pitsMask;
+  normal = normalize(n - f.gradient*(1.86+.83*(1.-rough)) - worldSlope(n,fine)*wear);
+  // 稀薄冰云以地形高处和两极为主，饱和度略低于扬尘。
+  float breeze = fbm(p*vec3(7.,34.,7.)+vec3(.41*desert,.77*large,.44*outcrop),4);
+  float cloud = smoothstep(.115,.647,.46*desert+breeze+.24*outcrop+.12*sand);
+  return mix(col,vec3(.919,.847,.793),cloud*(.093+.224*summit+.23*cap));
+}
+#else
+vec3 airless(vec3 p, vec3 n, Landform f, float pixel, out vec3 normal) {
+  vec3 bed, chips, regolith;
+  float broad = fbm(p*3.27+uSeed,5);
+  float mineral = fbm(p*11.3+vec3(.42*broad,2.,1.),4);
+  float crag = reliefFbm(p+mineral*.011,37.,4,pixel,bed);
+  float fine = reliefFbm(p,118.,4,pixel,chips);
+  float grains = reliefFbm(p,391.,3,pixel,regolith);
+  float rough = smoothstep(.014,.162,f.slope);
+  float rugged = smoothstep(.006,.086,f.slope+.13*abs(f.edge));
+  vec3 pits = vec3(0.);
+  float pit = smallPits(p,53.,pixel,pits);
+  vec2 deposit = vec2(0.);
+  if (uRelief) {
+    vec2 bend = vec2(broad+.21*crag,mineral-.35*crag)*vec2(.015,.033);
+    deposit = vec2(texture2D(uImpact,vUv+bend).r,texture2D(uImpact,vUv).g);
+  }
+  float stain = mineral+.63*broad+.33*crag;
+  float scatter = clamp(deposit.g*(1.+.37*fine+.29*crag),0.,1.);
+  float terrain = clamp(.99+.57*f.edge+.066*rough+.047*clamp(f.local,-1.5,1.5),.71,1.29);
+  vec3 col;
+  float wear;
+  if(uId==9.) {
+    // 月海由盆地范围、实际低平地形与细小的玄武岩沉积分布共同限定。
+    float plain = (1.-smoothstep(-2.67,-.65,f.km))*(1.-.81*rugged);
+    float basalt = deposit.r + .32*stain + .25*plain - .25*rugged;
+    float sea = smoothstep(.19,1.06,basalt) * (.77+.17*plain);
+    vec3 highland = vec3(.697,.686,.666)+.092*broad+.058*mineral;
+    vec3 lava = mix(vec3(.329,.338,.353),vec3(.493,.458,.411),.57+stain*.61);
+    col = mix(highland,lava,sea);
+    wear = (.42+.62*rugged)*(1.-.59*sea);
+    col += vec3(.309,.302,.293)*scatter;
+    col *= .985+.031*f.km/3.;
+  } else {
+    // 水星卡洛里盆地的暖色平原和偏蓝的暗物质，以微弱增强色区别于月海。
+    float basin = province(p,vec2(162.,30.5),vec2(19.1,18.3),-.12);
+    float caloris = 1.-smoothstep(.75,1.2,basin+.09*stain);
+    float plains = smoothstep(.13,.68,p.y+.37*broad-.23*rough);
+    float dark = smoothstep(.02,.69,-stain+.32*rough+.21*mineral);
+    vec3 crust = mix(vec3(.567,.544,.503),vec3(.744,.593,.461),plains*.48+.51*caloris);
+    col = mix(crust,vec3(.298,.319,.383),dark*.61);
+    col += vec3(.358,.392,.443)*scatter + vec3(.109,.082,.053)*caloris;
+    col += .023*f.km + .076*broad + vec3(.029,.042,.051)*clamp(-f.local,-.4,.96);
+    wear = .65+.41*rugged-.26*caloris;
+  }
+  col += (.093*crag+.083*fine+.073*grains+pit)*wear;
+  vec3 rock = bed*.00111 + chips*.00041 + regolith*.000143 + pits;
+  normal = normalize(n-f.gradient*(uId==9. ? 1.46 : 2.46) - worldSlope(n,rock)*wear);
+  return col*terrain;
+}
+#endif
+#endif
+`;

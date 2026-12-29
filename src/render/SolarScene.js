@@ -21,8 +21,9 @@ import { BASINS, FIGURES, GIANT_AXES } from '../data/figures.js';
 import { bodyGeometry } from './figures.js';
 import { ringUniforms } from './rings.js';
 import { sampleLunarOrbit } from './lunarOrbit.js';
-import { buildImpactTexture } from './impacts.js';
-import { buildSkyTextures } from './skyTextures.js';
+import { loadHeightGrid } from '../core/elevationLoader.js';
+import { RELIEF } from '../data/elevation.js';
+import { buildImpactTexture, buildSkyTextures } from './skyTextures.js';
 import { HAZE_FRAG } from '../shaders/cloudDecks.glsl.js';
 import { EARTH_FRAG, CLOUD_FRAG, ATMOSPHERE_FRAG } from '../shaders/earth.glsl.js';
 
@@ -243,8 +244,17 @@ export class SolarScene {
       uTime: { value: 0 },
       uRadius: { value: body.radius }
     };
-    if ([0,7,9,12].includes(type)) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: false}});
-    if (type === 0) uniforms.uBasin = { value: new THREE.Vector4(...(BASINS[body.id] || [0,0,0,0])) };
+    const spec = RELIEF[body.id];
+    if (spec) {
+      // 单位为 km。高位跨 16 个量化步长，低位在 0 到 15 之间。
+      const { quant, min } = spec;
+      uniforms.uHeights = { value: null };
+      uniforms.uHeightScale = { value: new THREE.Vector3(255*16*quant,15*quant,min).multiplyScalar(.001) };
+      uniforms.uResolution = { value: new THREE.Vector2(spec.w,spec.h) };
+      uniforms.uTerrain = { value: 0 };
+    }
+    if ([0,9,12].includes(type)) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: false}});
+    if (type === 0 && !spec) uniforms.uBasin = { value: new THREE.Vector4(...(BASINS[body.id] || [0,0,0,0])) };
     if (isEarth) Object.assign(uniforms, {
       uMap: { value: this.earthTex }, uLights: { value: this.earthLights },
       uWeather: { value: this.weather }, uClouds: { value: true },
@@ -267,7 +277,7 @@ export class SolarScene {
     return new THREE.ShaderMaterial({
       name: isEarth ? 'Earth' : 'Planet' + type,
       vertexShader: PLANET_VERT, fragmentShader: isEarth ? EARTH_FRAG : PLANET_FRAG,
-      defines: { BODY_TYPE: type, RINGED: !!body.ring, AXIAL_UV: !!FIGURES[body.id] }, uniforms
+      defines: { BODY_TYPE: type, MEASURED: !!spec, RINGED: !!body.ring, AXIAL_UV: !!FIGURES[body.id] }, uniforms
     });
   }
 
@@ -573,6 +583,28 @@ export class SolarScene {
     }
   }
 
+  // 选定后在镜头飞行期间开始解码。其他天体到可分辨范围才加载。
+  async loadRelief(rec) {
+    const id = rec.body.id;
+    const { w,h } = RELIEF[id];
+    const data = await loadHeightGrid(id);
+    const heights = new THREE.DataTexture(data,w,h,THREE.RGFormat);
+    heights.wrapS = THREE.RepeatWrapping;
+    heights.generateMipmaps = true;
+    heights.minFilter = THREE.LinearMipmapLinearFilter;
+    heights.magFilter = THREE.LinearFilter;
+    heights.needsUpdate = true;
+    rec.mat.uniforms.uHeights.value = heights;
+  }
+
+  async loadImpacts(rec) {
+    const uniforms = rec.mat.uniforms;
+    const field = uniforms.uHeights ? buildImpactTexture(rec.body.id)
+      : (this.impacts ??= buildImpactTexture());
+    uniforms.uImpact.value = await field;
+    uniforms.uRelief.value = true;
+  }
+
   /** 按当前相机更新光照与动态材质 */
   update(jd, cameraPos, dt = 1 / 60) {
     const t = (performance.now() - this.startTime) / 1000;
@@ -609,10 +641,19 @@ export class SolarScene {
       const r = rec.body.radius * pixels / dist;
       const resolved = r > 0.85;
       const visible = resolved && (mat.uniforms.uFade?.value ?? 1) > 0;
-      if (visible && root.visible && r > 12 && mat.uniforms.uImpact && !mat.uniforms.uRelief.value) {
-        this.impacts ??= buildImpactTexture();
-        mat.uniforms.uImpact.value = this.impacts;
-        mat.uniforms.uRelief.value = true;
+      if (focusId === rec.body.id || (visible && root.visible && r > 10)) {
+        const u = mat.uniforms;
+        if (u.uHeights) {
+          rec.heightTask ??= this.loadRelief(rec).catch(error => {
+            console.warn(rec.body.name + '测高格网不可用，保留程序纹理',error);
+          });
+          if (u.uHeights.value) u.uTerrain.value = Math.min(1,u.uTerrain.value + dt*6);
+        }
+        if (u.uImpact) {
+          rec.impactTask ??= this.loadImpacts(rec).catch(error => {
+            console.warn(rec.body.name + '撞击地形不可用',error);
+          });
+        }
       }
       rec.mesh.visible = visible;
       if (rec.ring) rec.ring.visible = visible;

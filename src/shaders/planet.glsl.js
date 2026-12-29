@@ -1,4 +1,5 @@
 import { NOISE_GLSL } from './noise.glsl.js';
+import { HEIGHT_FIELD, MEASURED_ROCKS, CRATER_DETAIL } from './relief.glsl.js';
 import { CLOUD_DECKS } from './cloudDecks.glsl.js';
 import { BUMP, SMALL_WORLDS } from './worlds.glsl.js';
 
@@ -7,6 +8,10 @@ import { BUMP, SMALL_WORLDS } from './worlds.glsl.js';
 export const PLANET_VERT = /* glsl */`
 #include <common>
 #include <logdepthbuf_pars_vertex>
+${HEIGHT_FIELD}
+#ifdef MEASURED
+uniform float uRadius;
+#endif
 varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vPosL;
@@ -23,7 +28,15 @@ void main(){
   vUv = uv;
   vPosL = position;
   vNormalW = normalize(mat3(modelMatrix) * normal);
-  vec4 mv = modelViewMatrix * vec4(position,1.0);
+  vec3 point = position;
+  #ifdef MEASURED
+    // 只将格网的低频部分作用到轮廓，极点共享同一个位移，避免缝合处裂开。
+    if (uTerrain>0.) {
+      vec2 sampleUV = vec2(abs(position.y)>.99999 ? .5 : uv.x,uv.y);
+      point *= 1. + uTerrain*heightKm(sampleUV,2.7)*1000./uRadius;
+    }
+  #endif
+  vec4 mv = modelViewMatrix * vec4(point,1.0);
   vToEye = -mv.xyz * mat3(viewMatrix);
   gl_Position = projectionMatrix * mv;
   #include <logdepthbuf_vertex>
@@ -67,6 +80,9 @@ varying vec3 vPosL;
 varying vec3 vToEye;
 ${NOISE_GLSL}
 ${BUMP}
+${HEIGHT_FIELD}
+${CRATER_DETAIL}
+${MEASURED_ROCKS}
 ${CLOUD_DECKS}
 #ifdef RINGED
 ${RING_PROFILE}
@@ -110,29 +126,14 @@ void main(){
     col = venusian(p,length(fwidth(p)));
   #elif BODY_TYPE == 11
     col = titanHaze(p);
-  #elif BODY_TYPE == 7
-    // 火星：铁锈/赭石色 + 低反照率暗区（玄武岩）+ 极冠 + 水手谷式赤道暗纹
-    float terr = fbm(p*3.1 + uSeed, 5);
-    float dark = smoothstep(0.08, 0.55, fbm(p*1.9 + vec3(9.0, 2.0, 4.0), 4));
-    float fine = fbm(p*9.0 + vec3(1.0), 4);
-    vec3 rustA = vec3(0.56, 0.26, 0.12), rustB = vec3(0.86, 0.50, 0.27), basalt = vec3(0.33, 0.20, 0.14);
-    col = mix(rustA, rustB, terr*0.5 + 0.5);
-    col = mix(col, basalt, dark*0.56);
-    float canyon = smoothstep(0.62, 0.86, fbm(vec3(p.x*5.0, p.y*20.0, p.z*2.0), 3)) * (1.0 - smoothstep(0.05, 0.30, abs(p.y + 0.12)));
-    col = mix(col, vec3(0.38, 0.19, 0.10), canyon*0.42);
-    float capN = smoothstep(0.945, 0.978, p.y + fine*0.012);
-    float capS = smoothstep(0.95, 0.982, -p.y + fine*0.012);
-    col = mix(col, vec3(0.97, 0.96, 0.93), clamp(capN + capS, 0.0, 1.0));
-    // 稀薄沙尘下面的冲击地貌与暗色玄武岩区。
-    float erosion = fbm(p*34.0 + vec3(terr*3.,fine*2.,dark),4);
-    float highland = fbm(p*6.7 + vec3(erosion*0.58,fine,terr),4);
-    vec4 dust = uRelief ? texture2D(uImpact,vUv+vec2(0.28,0.)) : vec4(0.5);
-    float relief = 0.67 * (1.0 - 0.86*(capN+capS));
-    litNormal = normalize(n + relief*impactSlope(n,dust.gb));
-    float slope = smoothstep(0.,0.39,0.7*dark + highland - 0.21*terr);
-    col = mix(col,vec3(0.32,0.23,0.18),0.52*slope*(1.-capN-capS));
-    col *= 0.96 + 0.24*fine + 0.15*erosion + 0.62*(dust.r-0.5);
-    col += vec3(0.05,0.065,0.069) * (1.-abs(p.y));
+  #elif defined(MEASURED)
+    float pixel = pixelSpan(p);
+    Landform ground = landform(p,n,pixel);
+    #if BODY_TYPE == 7
+      col = martian(p,n,ground,pixel,litNormal);
+    #else
+      col = airless(p,n,ground,pixel,litNormal);
+    #endif
   #elif BODY_TYPE == 1
     float pixel = length(fwidth(p));
     col = uId == 5. ? jovian(p,pixel) : saturnian(p,pixel);
@@ -140,43 +141,26 @@ void main(){
     col = iceGiant(p,length(fwidth(p)));
 ${SMALL_WORLDS}
   #else
-    // 反照率、撞击坑两方向坡度、月海四个通道。法线随天体旋转，坑壁阴影随太阳方向变化。
     float large = fbm(p*3.3+uSeed,5);
-    bool moon = uId == 9.;
-    float rough = fbm(p*35.0 + vec3(0.,0.,moon ? 0. : uSeed),4);
-    vec2 coord = moon ? vUv : vUv + vec2(uSeed*0.19,0.);
-    vec4 surface = uRelief ? texture2D(uImpact,coord) : vec4(0.5,0.5,0.5,0.);
-    float maria = 0.;
-    if (moon && uRelief) {
-      float ridge = fbm(p*13. + large + 1.7,4);
-      vec2 delta = vec2(large+0.65*rough,ridge) * vec2(0.028,0.056);
-      float basin = texture2D(uImpact,vUv+delta).a;
-      // 古老熔岩原的边缘被山脊和溅射物打断，明暗不直接沿椭圆切换。
-      float lava = 0.73 * basin + (0.74*ridge+0.41*large+0.34*rough)*(0.66+basin*0.37);
-      maria = smoothstep(0.17,0.88,lava) * (0.86+0.11*rough);
-    }
+    float rough = fbm(p*35.0 + vec3(0.,0.,uSeed),4);
+    vec2 coord = vUv + vec2(uSeed*0.19,0.);
+    vec4 surface = uRelief ? texture2D(uImpact,coord) : vec4(0.5);
     float albedo = surface.r - 0.5;
-    litNormal = normalize(n + impactSlope(n,surface.gb)*(1.68-1.02*maria));
-    if (moon) {
-      col = mix(vec3(0.765,0.749,0.738),vec3(0.344,0.354,0.367),maria);
-      col += (large*0.166 + rough*0.146 + albedo*1.52) * (1. - maria*0.34);
-      col *= 0.95 + 0.104*fbm(p*12.0+2.3,4);
-    } else {
-      col = mix(uColor,uColor2,clamp(0.22 + large*0.38 + rough*0.2,0.,1.));
-      col *= clamp(0.98 + large*0.46 + rough*0.28 + albedo,0.44,1.51);
-      if (uId == 14.) { // 冥卫一北极的深色沉积
-        col = mix(col, col*vec3(0.88,0.50,0.36),smoothstep(0.62,0.93,p.y+large*0.26));
-      } else if (uId == 15.) { // 土卫八前、后半球的反照率差异和赤道山脊
-        float frost = smoothstep(-0.47,0.43,p.z + 1.1*abs(p.y) + large*0.52 + rough*0.14);
-        col *= mix(vec3(0.28,0.20,0.17),vec3(1.29,1.36,1.41),frost);
-        float ridge = exp(-abs(p.y) * 78.);
-        litNormal = normalize(litNormal + 0.42*ridge*sign(p.y)*cross(n,normalize(vEast)));
-      } else if (uId == 17.) { // 木卫四：密集的亮色溅射痕
-        col *= 0.81;
-        col += max(0.,albedo - 0.02) * 1.39;
-      }
-      basinRelief(p,n,large,rough,col,litNormal);
+    litNormal = normalize(n + impactSlope(n,surface.gb)*1.68);
+    col = mix(uColor,uColor2,clamp(0.22 + large*0.38 + rough*0.2,0.,1.));
+    col *= clamp(0.98 + large*0.46 + rough*0.28 + albedo,0.44,1.51);
+    if (uId == 14.) { // 冥卫一北极的深色沉积
+      col = mix(col, col*vec3(0.88,0.50,0.36),smoothstep(0.62,0.93,p.y+large*0.26));
+    } else if (uId == 15.) { // 土卫八前、后半球的反照率差异和赤道山脊
+      float frost = smoothstep(-0.47,0.43,p.z + 1.1*abs(p.y) + large*0.52 + rough*0.14);
+      col *= mix(vec3(0.28,0.20,0.17),vec3(1.29,1.36,1.41),frost);
+      float ridge = exp(-abs(p.y) * 78.);
+      litNormal = normalize(litNormal + 0.42*ridge*sign(p.y)*cross(n,normalize(vEast)));
+    } else if (uId == 17.) { // 木卫四：密集的亮色溅射痕
+      col *= 0.81;
+      col += max(0.,albedo - 0.02) * 1.39;
     }
+    basinRelief(p,n,large,rough,col,litNormal);
   #endif
 
   float ndl = dot(n,l);
@@ -186,6 +170,12 @@ ${SMALL_WORLDS}
   #if BODY_TYPE == 0 || BODY_TYPE == 7 || (BODY_TYPE >= 8 && BODY_TYPE != 11)
     float terrain = pow(max(0.,dot(litNormal,l)),0.56);
     light = 0.023 + smoothstep(-0.015,0.06,ndl) * (0.24*day+0.9*terrain);
+    #ifdef MEASURED
+      light *= 1.-.82*ground.shadow;
+      #if BODY_TYPE == 7
+        light += .068*smoothstep(-.092,.12,ndl);
+      #endif
+    #endif
   #endif
   #ifdef RINGED
     // 从扁球面的法线还原位置。每条向日光线与赤道平面相交，斜入射穿过更厚的环层。
@@ -207,7 +197,13 @@ ${SMALL_WORLDS}
     col += uAtmo*(.035*rim+.083*exp(-mu*10.))*air;
   #else
     col *= light * (0.81 + 0.19 * sqrt(mu));
-    col += pow(1. - mu, 3.0) * uAtmo * (0.09 + 0.9*day);
+    #if BODY_TYPE == 7
+      float dust = pow(1.-mu,2.32)*smoothstep(-.11,.32,ndl);
+      col = mix(col,uAtmo*(.48+.48*day),.65*dust);
+      col += vec3(.262,.341,.39)*dust*exp(-mu*8.6);
+    #else
+      col += pow(1. - mu, 3.0) * uAtmo * (0.09 + 0.9*day);
+    #endif
   #endif
   // 明亮冰面和矿物沉积处按最亮通道平滑收束，保留颜色比例与向阳坡的层次。
   float excess = max(0.,max(col.r,max(col.g,col.b))-0.75);

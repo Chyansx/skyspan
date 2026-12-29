@@ -1,6 +1,6 @@
 // 固定种子的表面材质，按天体家族分别编译。冰裂隙、沉积物和火山口均为模拟纹理。
 export const BUMP = /* glsl */`
-#if BODY_TYPE == 0 || BODY_TYPE >= 8
+#if BODY_TYPE == 0 || BODY_TYPE >= 7
 uniform mat4 modelMatrix;
 uniform float uRadius;
 
@@ -29,7 +29,7 @@ vec3 impactSlope(vec3 n, vec2 encoded) {
 }
 #endif
 
-#if BODY_TYPE >= 8 && BODY_TYPE != 11
+#if BODY_TYPE == 0 || (BODY_TYPE >= 7 && BODY_TYPE != 11)
 // 频率超过像素覆盖能力时让这一层的颜色和坡度一起消退。
 float reliefFbm(vec3 p, float freq, int oct, float pixel, out vec3 gradient) {
   float value = 0., amplitude = 0.5;
@@ -47,7 +47,7 @@ float reliefFbm(vec3 p, float freq, int oct, float pixel, out vec3 gradient) {
 }
 #endif
 
-#if BODY_TYPE == 0
+#if BODY_TYPE == 0 && !defined(MEASURED)
 uniform vec4 uBasin;
 
 // 沿坑底、坑缘和中央峰的径向剖面求坡度。碎石扰动轮廓和反照率，
