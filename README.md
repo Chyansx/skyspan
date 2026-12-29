@@ -22,11 +22,11 @@ The checks cover the camera’s measured position, coverage on the sphere, discr
 
 | Goal | Observed result | How to check |
 | --- | --- | --- |
-| No external visual assets | One app icon and one binary elevation grid. Code generates the scene. | `npm run verify:build` checks common media extensions and output files |
+| No external visual assets | One app icon and six binary elevation files. Code generates the scene. | `npm run verify:build` checks common media extensions and output files |
 | Continuous zoom | In a 1440 × 900 nadir view, the short side spans about 131 AU at overview and 76 m at the surface limit. | `npm run test:e2e -- --reuse-build 08-scale` drives the browser wheel and checks the camera frame by frame |
 | Reproducible positions | Across 190 positions at 19 epochs, the largest angular difference between the default model and DE440s was 19.078 arcseconds. | `npm run verify:orbits` and the [per-body results](./docs/verification.md) |
 | Offline operation | The portable file starts offline. The site can reload a shared view after precaching. | [Offline checks](./docs/release.md) |
-| Traceable elevations | The 0.1° grid has roughly 11 km north–south spacing. Probe readings exclude added fine relief. | `node --test tests/unit/surface.test.mjs` |
+| Traceable elevations | Earth probes use a 0.1° grid. Five other bodies have measured relief with ten finer regions. | `node --test tests/unit/surface.test.mjs tests/unit/relief.test.mjs` |
 
 ## Key Features
 
@@ -40,7 +40,13 @@ The checks cover the camera’s measured position, coverage on the sphere, discr
 
 ### Code-only rendering
 
-The sky combines 9,096 stars from BSC5 with procedurally generated faint stars and the Milky Way. Shaders and procedural noise generate planet surfaces, ring divisions, cloud bands and the solar corona. Earth draws on Natural Earth 1:10 million vectors, resampled Mapzen/AWS Terrain Tiles and GeoNames population data. The only separate icon is `public/icons/icon.svg`. The numerical grid is `public/data/elevation.bin`. The app needs no map service, web fonts or asset CDN.
+The sky combines 9,096 stars from BSC5 with procedurally generated faint stars and the Milky Way. Shaders and procedural noise generate planet surfaces, ring divisions, cloud bands and the solar corona. Earth draws on Natural Earth 1:10 million vectors, resampled Mapzen/AWS Terrain Tiles and GeoNames population data. The only separate icon is `public/icons/icon.svg`. Elevation files are in `public/data/`. The app needs no map service, web fonts or asset CDN.
+
+### Exploring other worlds
+
+The directory (目录 → 选景) offers 39 views in eight groups. Search for “Great Red Spot close-up”, “Saturn polar hexagon”, “Enceladus tiger stripes” or “67P neck” to restore the lighting and camera for each scene. Each comet now has a zoom limit based on its nucleus shape. Default framing and older auto-fit links still work.
+
+NASA PDS altimetry and stereo data shape Mars, the Moon, Mercury, Ceres and Vesta. Global grids drive the large-scale silhouettes and slopes. Ten regional grids gradually refine shading as the camera approaches features such as Valles Marineris and Copernicus. Together the five bodies use 28,445,312 height samples. See [data sources](./THIRD-PARTY.md) for spacing, resampling and coverage limits.
 
 ### Cross-scale camera
 
@@ -129,14 +135,14 @@ console.log(earth, moon)
 | Directory | Contents |
 | --- | --- |
 | `src/core/` | Camera, ephemeris, Earth orientation, terrain and view state |
-| `src/data/`, `public/data/` | Numerical constants, geography, presets and binary elevation grid |
+| `src/data/`, `public/data/` | Numerical constants, geography, presets and binary elevation grids |
 | `src/render/`, `src/shaders/` | 3D scene, surface window, workers and shaders |
 | `src/ui/` | Scale, navigation, timeline, search, labels, bookmarks and offline status |
 | `tests/`, `scripts/` | Unit tests, browser scenarios, reference samples, build and verification scripts |
 
 ## Performance
 
-The measured site totals 13.35 MiB, or 9.03 MiB with each file gzipped separately. The portable HTML is 15.55 MiB. These figures include the elevation grid and worker code. Actual traffic depends on server compression and caching. Startup generates textures locally and can take longer on low-power GPUs or software rendering. The [measurements](./docs/verification.md) include seven terrain views and the extra cost of shading lake water.
+The site totals 29.30 MiB, or 24.93 MiB with each file gzipped separately. The portable HTML is 36.78 MiB. The five new elevation files total 15.86 MiB. The offline site precaches all six grids. The renderer decodes each additional file on first approach. Actual traffic depends on server compression and caching. Startup generates textures locally and can take longer on low-power GPUs or software rendering. The [measurements](./docs/verification.md) include seven terrain views and the extra cost of shading lake water.
 
 ## Security and Privacy
 
@@ -144,11 +150,11 @@ The app uses system fonts and stores bookmarks in the browser. A shared view inc
 
 ## Compatibility
 
-A modern browser with WebGL 2 is required. Calculations fall back to the main thread when workers are unavailable. Installation, clipboard access and local storage depend on platform policy. Moving or renaming the portable file can change where the browser keeps its bookmarks.
+Use a modern WebGL 2 browser with `DecompressionStream('gzip')` for the additional terrain. Calculations fall back to the main thread when workers are unavailable. Installation, clipboard access and local storage depend on platform policy. Moving or renaming the portable file can change where the browser keeps its bookmarks.
 
 ## Known Issues & Limitations
 
-- Planet appearances, night lighting and weather are procedural. Search and labels cover built-in entries. The project is limited to the solar system.
+- Clouds, solar activity, colours and small surface features are simulated. Uranus’s narrow rings and Saturn’s F ring are widened for visibility. Elevation probes are available on Earth only. Search and labels cover built-in entries. The project is limited to the solar system.
 - Distant markers are enlarged for visibility. Orbit lines show shapes. Small bodies and most moons use approximate orbits. Moon phase uses geocentric geometry and excludes lunar eclipses.
 - The UT1−UTC table ends on 23 November 2026 and uses endpoint values outside its range. Some DE440s targets are system barycentres. Sample differences cannot bound the error at other times.
 - The surface centre is limited to ±85° latitude. Estimated heights may differ substantially around ice sheets, lakes and steep slopes. Rapid movement shows a low-resolution preview first.
