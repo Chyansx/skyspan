@@ -59,7 +59,7 @@ const BODY_UIDS = {
   sun: 0, mercury: 1, venus: 2, earth: 3, mars: 4,
   jupiter: 5, saturn: 6, uranus: 7, neptune: 8, moon: 9,
   europa: 10, enceladus: 11, ganymede: 12, triton: 13, charon: 14, iapetus: 15, mimas: 16, callisto: 17,
-  tethys: 18, umbriel: 19, ceres: 20, dione: 21, miranda: 22, ariel: 23, titania: 24
+  tethys: 18, umbriel: 19, ceres: 20, dione: 21, miranda: 22, ariel: 23, titania: 24, vesta: 25
 };
 
 // 可见霾层的渲染外界和散射色。高度为相对平均半径的视觉近似，外缘逐渐透明。
@@ -253,7 +253,8 @@ export class SolarScene {
       uniforms.uResolution = { value: new THREE.Vector2(spec.w,spec.h) };
       uniforms.uTerrain = { value: 0 };
     }
-    if ([0,9,12].includes(type)) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: false}});
+    const dawn = body.id === 'ceres' || body.id === 'vesta';
+    if ([0,9,12].includes(type) && !dawn) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: false}});
     if (type === 0 && !spec) uniforms.uBasin = { value: new THREE.Vector4(...(BASINS[body.id] || [0,0,0,0])) };
     if (isEarth) Object.assign(uniforms, {
       uMap: { value: this.earthTex }, uLights: { value: this.earthLights },
@@ -277,7 +278,7 @@ export class SolarScene {
     return new THREE.ShaderMaterial({
       name: isEarth ? 'Earth' : 'Planet' + type,
       vertexShader: PLANET_VERT, fragmentShader: isEarth ? EARTH_FRAG : PLANET_FRAG,
-      defines: { BODY_TYPE: type, MEASURED: !!spec, RINGED: !!body.ring, AXIAL_UV: !!FIGURES[body.id] }, uniforms
+      defines: { BODY_TYPE: type, MEASURED: !!spec, DAWN: dawn, RINGED: !!body.ring, AXIAL_UV: !spec && !!FIGURES[body.id] }, uniforms
     });
   }
 

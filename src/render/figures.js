@@ -42,7 +42,7 @@ function deform(body, x, y, z, point) {
     bend = 0.21*(x*x-0.3);
   }
   let py = y*polar*r*waist + bend;
-  // 灶神星南极的大盆地与中央峰。
+  // 目录的低分辨率轮廓保留灶神星南极凹陷，近景由测高格网直接置换。
   if (body.id === 'vesta' && y < -0.4) {
     const d = Math.hypot(x-0.09,z+0.07);
     py += 0.17*bell(d/0.56) - 0.12*bell(d/0.16) - 0.035*bell((d-0.68)/0.11);

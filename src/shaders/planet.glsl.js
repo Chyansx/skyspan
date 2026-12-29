@@ -112,6 +112,8 @@ void main(){
     Landform ground = landform(p,n,pixel);
     #if BODY_TYPE == 7
       col = martian(p,n,ground,pixel,litNormal);
+    #elif defined(DAWN)
+      col = dawnSurface(p,n,ground,pixel,litNormal);
     #else
       col = airless(p,n,ground,pixel,litNormal);
     #endif
@@ -152,7 +154,11 @@ ${SMALL_WORLDS}
     float terrain = pow(max(0.,dot(litNormal,l)),0.56);
     light = 0.023 + smoothstep(-0.015,0.06,ndl) * (0.24*day+0.9*terrain);
     #ifdef MEASURED
-      light *= 1.-.82*ground.shadow;
+      #ifdef DAWN
+        light = light*(1.-.67*ground.shadow)+.038*day;
+      #else
+        light *= 1.-.82*ground.shadow;
+      #endif
       #if BODY_TYPE == 7
         light += .068*smoothstep(-.092,.12,ndl);
       #endif

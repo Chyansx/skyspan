@@ -17,17 +17,19 @@ export const ELEV_DATA_URL = 'data/elevation.bin';
 export const RELIEF = {
   mars:    { file: 'data/mars.bin',    w: 2880, h: 1440, quant: 8, min: -9216,  max: 22000 },
   moon:    { file: 'data/moon.bin',    w: 2880, h: 1440, quant: 8, min: -12288, max: 12000 },
-  mercury: { file: 'data/mercury.bin', w: 2880, h: 1440, quant: 4, min: -6144,  max: 5400 }
+  mercury: { file: 'data/mercury.bin', w: 2880, h: 1440, quant: 4, min: -6144,  max: 5400 },
+  ceres:   { file: 'data/ceres.bin',   w: 2222, h: 1111, quant: 12,min: -31800, max: 16000 },
+  vesta:   { file: 'data/vesta.bin',   w: 1440, h: 720,  quant: 24,min: -55200, max: 40000 }
 };
 const EARTH = { w: ELEV_W, h: ELEV_H, min: ELEV_MIN, max: ELEV_MAX, quant: ELEV_QUANT };
 
-/** 解码 zigzag-delta varint 字节流（南→北、西→东）为 Int16Array（米）。 */
+/** 解码 zigzag-delta varint 字节流（南→北、西→东）为整米数，范围超过 16 位时使用 32 位。 */
 export function decodeElevBytes(bytes, { w, h, min, max, quant } = EARTH) {
   const n = w * h;
   if (!(bytes instanceof Uint8Array) || bytes.length < n || bytes.length > 2 * n) {
     throw new Error('高程数据长度不符');
   }
-  const out = new Int16Array(n);
+  const out = min < -32768 || max > 32767 ? new Int32Array(n) : new Int16Array(n);
   let prev = 0, p = 0;
   for (let k = 0; k < n; k++) {
     if (p >= bytes.length) throw new Error('高程数据不完整');

@@ -23,7 +23,7 @@ function files(prefix, skip = new Set(), sub = '') {
   return paths.sort();
 }
 
-// 按扩展名检查独立文件。唯一的应用图标与四份数值格网分别核对，避免新增纹理或模型随包分发。
+// 按扩展名检查独立文件。唯一的应用图标与六份数值格网分别核对，避免新增纹理或模型随包分发。
 const media = /\.(?:svgz?|avif|jpe?g|jfif|png|gif|bmp|ico|tiff?|webp|heic|psd|exr|hdr|dds|ktx2?|basis|obj|stl|ply|gltf|glb|fbx|dae|3ds|usdz?|blend|ttf|otf|woff2?|eot|mp[34]|m4[av]|ogg|flac|wav|aac|webm|mov|bin|img|jp2|cub)$/i;
 const sourceFiles = files('', excluded);
 const site = files('dist/');

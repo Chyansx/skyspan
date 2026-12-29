@@ -77,10 +77,6 @@ void basinRelief(vec3 p, vec3 n, float large, float rough, inout vec3 col, inout
     float ring = 1.-smoothstep(0.06,0.21,abs(0.59-r));
     col = mix(col*0.78,vec3(0.97,0.95,0.92),0.94*ring);
     tone -= 0.15*base;
-  } else if (uId == 20.) { // 谷神星的盐类沉积，只在奥卡托坑的局部可见。
-    float salt = 1.-smoothstep(0.09,0.25,r + rough*0.13);
-    salt += 0.52*(1.-smoothstep(0.05,0.15,length(p-center-vec3(0.04,0.,0.025))/uBasin.w+rough*0.1));
-    col = mix(col*0.78,vec3(1.),min(salt,1.));
   }
   float fade = 1.-smoothstep(0.028,0.16,pixelSpan(p)/uBasin.w);
   gradient = (gradient-p*dot(gradient,p))/length(vPosL);

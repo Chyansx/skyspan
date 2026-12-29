@@ -180,6 +180,48 @@ vec3 martian(vec3 p, vec3 n, Landform f, float pixel, out vec3 normal) {
   float cloud = smoothstep(.115,.647,.46*desert+breeze+.24*outcrop+.12*sand);
   return mix(col,vec3(.919,.847,.793),cloud*(.093+.224*summit+.23*cap));
 }
+#elif defined(DAWN)
+// Dawn 数值产品包含星体扁率和整体起伏。高低地的颜色取本地相对高差，
+// 不能把高于参考球的赤道地区一概当作山脊。
+vec3 dawnSurface(vec3 p, vec3 n, Landform f, float pixel, out vec3 normal) {
+  bool ceres = uId == 20.;
+  vec3 crust, chips, grain, pits=vec3(0.);
+  float provinceN = fbm(p*3.72+uSeed,4);
+  float ejecta = reliefFbm(p+provinceN*.019,17.,5,pixel,crust);
+  float veins = reliefFbm(p+.005*ejecta,71.,4,pixel,chips);
+  float sand = reliefFbm(p,292.,3,pixel,grain);
+  float pit = smallPits(p,58.,pixel,pits);
+  float ridge = clamp(f.local*(ceres ? 1.24 : .57),-1.,1.);
+  float slope = smoothstep(.11,.44,f.slope);
+  float breccia = .66*ejecta+.56*provinceN+.33*veins;
+  vec3 ash;
+  float fresh = 0.;
+  if(ceres) {
+    ash = mix(vec3(.327,.31,.302),vec3(.594,.576,.531),.55+breccia*.61);
+    // 奥卡托坑的两处盐斑。底部起伏和环壁直接来自半径格网，亮度与边界为近似。
+    float cerealia = province(p,vec2(-120.7,19.8),vec2(1.58,1.36),.34);
+    float vinalia = province(p,vec2(-117.4,19.5),vec2(.78,1.31),-.4);
+    float salt = min(cerealia,vinalia+.183) + ejecta*.49+veins*.39+sand*.18;
+    fresh = (1.-smoothstep(.39,.98,salt))*(.92+.27*veins+.23*sand);
+    fresh += .36*(1.-smoothstep(.84,1.75,salt)) * smoothstep(.05,.36,sand-veins);
+    float rim = smoothstep(.19,.81,breccia+.21*ridge)*smoothstep(.04,.24,f.slope);
+    ash += vec3(.18,.192,.218)*rim;
+    ash += vec3(.061,.071,.088)*(1.-smoothstep(.67,1.21,province(p,vec2(-120.7,19.8),vec2(5.5,5.5),0.)));
+  } else {
+    // 灶神星南部瑞亚希尔维亚盆地较明亮，古老的玄武岩壳有深浅相间的挖掘物。
+    float south = smoothstep(.36,.91,-p.y+.14*provinceN);
+    float dark = smoothstep(.07,.63,breccia-.19*ridge);
+    ash = mix(vec3(.676,.626,.554),vec3(.362,.331,.322),dark*.87);
+    ash += vec3(.079,.092,.117)*south;
+    ash += vec3(.126,.086,.049)*(1.-south)*provinceN;
+    ash = mix(ash,vec3(.832,.814,.758),smoothstep(.376,.82,-breccia+.41*ridge)*.72);
+  }
+  float wear = (.62+.44*slope)*(1.-.66*fresh);
+  ash += (.096*veins+.103*sand+.111*ejecta+pit)*wear+.067*ridge+.16*f.edge;
+  normal = normalize(n-f.gradient*(ceres ? 1.24 : .92)
+                   -worldSlope(n,.00225*crust+.00061*chips+.000131*grain+pits)*wear);
+  return mix(ash,vec3(.988,.987,.972)+.14*veins,clamp(fresh*1.22,0.,1.));
+}
 #else
 vec3 airless(vec3 p, vec3 n, Landform f, float pixel, out vec3 normal) {
   vec3 bed, chips, regolith;
