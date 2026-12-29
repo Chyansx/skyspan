@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { getLandPolygons, getLakePolygons, getRivers, decodeNightCities, getIcePolygons, getUrbanPolygons } from '../data/coastlines.js';
 import { elevationDetail, elevGrid } from '../core/terrain.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG } from '../data/elevation.js';
-import { mulberry32 } from '../core/astro.js';
+import { mulberry32 } from '../core/random.js';
 import { rasterTypes } from './raster.js';
 import { dryRegions } from './weather.js';
 

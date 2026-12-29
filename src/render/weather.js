@@ -1,5 +1,5 @@
 // 用周期值噪声生成随地球转动的云量场。云带、卷云和气旋是合成示意，不对应实时天气。
-import { mulberry32 } from '../core/astro.js';
+import { mulberry32 } from '../core/random.js';
 
 const clamp = v => Math.min(1, Math.max(0, v));
 const smooth = t => t * t * (3 - 2 * t);

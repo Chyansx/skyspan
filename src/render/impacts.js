@@ -1,7 +1,7 @@
 // 由球面撞击坑合成反照率、坡度和月海遮罩。大月海与少数显著陨坑按大致经纬度布置，
 // 其余撞击纹理是固定种子的示意。只有靠近岩质天体时才生成，所有岩质天体共用一张纹理。
 import * as THREE from 'three';
-import { mulberry32 } from '../core/astro.js';
+import { mulberry32 } from '../core/random.js';
 
 const W = 2048, H = W / 2;
 const RAD = Math.PI / 180;

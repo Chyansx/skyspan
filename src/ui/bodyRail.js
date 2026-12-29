@@ -1,5 +1,5 @@
 import { PLANETS, SUN, BODY_BY_ID } from '../data/bodies.js';
-import { mulberry32 } from '../core/astro.js';
+import { mulberry32 } from '../core/random.js';
 import { helioPositionOf, lunarPhase, moonGeocentric } from '../core/ephemeris.js';
 import { readTime } from '../core/viewState.js';
 import { figureOutline } from '../render/figures.js';
