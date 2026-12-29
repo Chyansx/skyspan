@@ -5,7 +5,7 @@ import { buildSkyFields } from './weather.js';
 self.onmessage = async ({data}) => {
   try {
     if (data?.kind === 'impact') {
-      const field = buildImpactField(data.body);
+      const field = await buildImpactField(data.body);
       self.postMessage({ok:true,field},[field.data.buffer]);
       return;
     }

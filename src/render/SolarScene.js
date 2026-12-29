@@ -17,7 +17,8 @@ import {
   BELT_VERT, BELT_FRAG
 } from '../shaders/planet.glsl.js';
 import { buildEarthTextures } from './earthTexture.js';
-import { BASINS, FIGURES, GIANT_AXES } from '../data/figures.js';
+import { bodySeed } from '../core/random.js';
+import { BASINS, BODY_UIDS, FIGURES, GIANT_AXES } from '../data/figures.js';
 import { bodyGeometry } from './figures.js';
 import { ringUniforms } from './rings.js';
 import { sampleLunarOrbit } from './lunarOrbit.js';
@@ -55,13 +56,6 @@ function typeOf(body) {
   return 0;
 }
 
-const BODY_UIDS = {
-  sun: 0, mercury: 1, venus: 2, earth: 3, mars: 4,
-  jupiter: 5, saturn: 6, uranus: 7, neptune: 8, moon: 9,
-  europa: 10, enceladus: 11, ganymede: 12, triton: 13, charon: 14, iapetus: 15, mimas: 16, callisto: 17,
-  tethys: 18, umbriel: 19, ceres: 20, dione: 21, miranda: 22, ariel: 23, titania: 24, vesta: 25
-};
-
 // 可见霾层的渲染外界和散射色。高度为相对平均半径的视觉近似，外缘逐渐透明。
 const HAZES = {
   venus:   [.044, .981,.816,.565],
@@ -91,6 +85,8 @@ export class SolarScene {
     this.startTime = performance.now();
 
     this.bodies = new Map();       // id -> rec
+    this.impactCache = new Set();
+    this.impactPending = 0;
     this.orbitLines = [];          // { line, body, base }
     this.moonOrbitLines = [];      // { line, body, base }
     this.focusOrbit = 'sun';       // 当前聚焦天体：其轨道线平滑高亮
@@ -254,7 +250,7 @@ export class SolarScene {
       uniforms.uTerrain = { value: 0 };
     }
     const dawn = body.id === 'ceres' || body.id === 'vesta';
-    if ([0,9,12].includes(type) && !dawn) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: false}});
+    if ([0,9,12].includes(type) && !dawn) Object.assign(uniforms, {uImpact: {value: null}, uRelief: {value: 0}});
     if (type === 0 && !spec) uniforms.uBasin = { value: new THREE.Vector4(...(BASINS[body.id] || [0,0,0,0])) };
     if (isEarth) Object.assign(uniforms, {
       uMap: { value: this.earthTex }, uLights: { value: this.earthLights },
@@ -266,9 +262,8 @@ export class SolarScene {
       uColor: { value: c }, uColor2: { value: c2 },
       uAtmo: { value: new THREE.Color().fromArray(HAZES[body.id] ?? [0,0,0,0], 1) },
       uPole: { value: UP.clone() },
-      // 完整标识决定噪声相位，避免同首字母、同长度的卫星共用一片地形。
-      uSeed: { value: 100 * mulberry32([...body.id].reduce((n,c) => Math.imul(n,31)+c.charCodeAt(0),0))() },
-      uId: { value: BODY_UIDS[body.id] ?? 0 }
+      uSeed: { value: 100 * mulberry32(bodySeed(body.id))() },
+      uId: { value: BODY_UIDS[body.id] }
     });
     if (HAZES[body.id]) {
       const axes = GIANT_AXES[body.id];
@@ -601,10 +596,31 @@ export class SolarScene {
 
   async loadImpacts(rec) {
     const uniforms = rec.mat.uniforms;
-    const field = uniforms.uHeights ? buildImpactTexture(rec.body.id)
-      : (this.impacts ??= buildImpactTexture());
-    uniforms.uImpact.value = await field;
-    uniforms.uRelief.value = true;
+    this.impactPending++;
+    try {
+      uniforms.uImpact.value = await buildImpactTexture(rec.body.id);
+      if (!uniforms.uHeights) this.impactCache.add(rec);
+    } finally {
+      this.impactPending--;
+    }
+  }
+
+  // 单张 RGBA 撞击场为 8 MiB。保留最近四张，当前近景和飞行目的地始终留驻。
+  // 月球和水星的双通道沉积场与测高格网配套，不在此缓存内。
+  trimImpacts(now) {
+    while (this.impactCache.size > 4) {
+      let oldest;
+      for (const item of this.impactCache) {
+        if (item.lastImpactUse < (oldest?.lastImpactUse ?? now)) oldest = item;
+      }
+      if (!oldest) break;
+      const u = oldest.mat.uniforms;
+      u.uImpact.value.dispose();
+      u.uImpact.value = null;
+      u.uRelief.value = 0;
+      oldest.impactTask = null;
+      this.impactCache.delete(oldest);
+    }
   }
 
   /** 按当前相机更新光照与动态材质 */
@@ -652,9 +668,13 @@ export class SolarScene {
           if (u.uHeights.value) u.uTerrain.value = Math.min(1,u.uTerrain.value + dt*6);
         }
         if (u.uImpact) {
-          rec.impactTask ??= this.loadImpacts(rec).catch(error => {
-            console.warn(rec.body.name + '撞击地形不可用',error);
-          });
+          rec.lastImpactUse = t;
+          if (!rec.impactTask && this.impactPending < 2) {
+            rec.impactTask = this.loadImpacts(rec).catch(error => {
+              console.warn(rec.body.name + '撞击地形不可用',error);
+            });
+          }
+          if (u.uImpact.value) u.uRelief.value = Math.min(1,u.uRelief.value + dt*6);
         }
       }
       rec.mesh.visible = visible;
@@ -679,6 +699,8 @@ export class SolarScene {
         }
       }
     }
+
+    this.trimImpacts(t);
 
     // 星带差速旋转
     const phiDays = jd - J2000;

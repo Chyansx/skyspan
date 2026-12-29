@@ -26,7 +26,7 @@ export async function buildSkyTextures() {
 
 export async function buildImpactTexture(body) {
   const { field } = await workerTask(createSkyWorker,{kind:'impact',body})
-    .catch(() => ({ field: buildImpactField(body) }));
+    .catch(async () => ({ field: await buildImpactField(body, () => new Promise(requestAnimationFrame)) }));
   const { data, width, height } = field;
   const channels = data.length/(width*height);
   const texture = new THREE.DataTexture(data,width,height,channels === 2 ? THREE.RGFormat : THREE.RGBAFormat);

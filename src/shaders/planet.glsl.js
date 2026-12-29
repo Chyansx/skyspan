@@ -2,14 +2,28 @@ import { SOLAR_SURFACE, CORONA } from './sun.glsl.js';
 import { NOISE_GLSL } from './noise.glsl.js';
 import { HEIGHT_FIELD, MEASURED_ROCKS, CRATER_DETAIL } from './relief.glsl.js';
 import { CLOUD_DECKS } from './cloudDecks.glsl.js';
-import { BUMP, SMALL_WORLDS } from './worlds.glsl.js';
+import { BUMP, IMPACT_SHAPES, ROCKY_WORLDS, SMALL_WORLDS } from './worlds.glsl.js';
+
+import { BODY_UIDS } from '../data/figures.js';
+
+const SURFACE_IDS = /* glsl */`
+uniform float uId;
+uniform sampler2D uImpact;
+uniform float uRelief;
+${Object.entries(BODY_UIDS).map(([id,k]) => `const float ID_${id.toUpperCase()} = ${k}.;`).join('\n')}
+`;
 
 // 所有实体使用与 Three 内置材质相同的对数深度。先变换到相机坐标，避免在 10¹² m
 // 量级的世界坐标中相减导致小天体表面抖动、近景穿透或行星环错位。
 export const PLANET_VERT = /* glsl */`
 #include <common>
 #include <logdepthbuf_pars_vertex>
+// 雾层、云壳和彗尾也复用这个顶点程序，只有天体实体设置 BODY_TYPE。
+#ifdef BODY_TYPE
 ${HEIGHT_FIELD}
+${SURFACE_IDS}
+${IMPACT_SHAPES}
+#endif
 #ifdef MEASURED
 uniform float uRadius;
 #endif
@@ -36,6 +50,8 @@ void main(){
       vec2 sampleUV = vec2(abs(position.y)>.99999 ? .5 : uv.x,uv.y);
       point *= 1. + uTerrain*heightKm(sampleUV,2.7)*1000./uRadius;
     }
+  #elif defined(USE_ROCK_OFFSET)
+    point *= 1.+rockOffset(normalize(position),uv);
   #endif
   vec4 mv = modelViewMatrix * vec4(point,1.0);
   vToEye = -mv.xyz * mat3(viewMatrix);
@@ -71,19 +87,19 @@ uniform vec3 uAtmo;
 uniform vec3 uPole;
 uniform float uTime;
 uniform float uSeed;
-uniform float uId;
-uniform sampler2D uImpact;
-uniform bool uRelief;
+${SURFACE_IDS}
 varying vec3 vEast;
 varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vPosL;
 varying vec3 vToEye;
 ${NOISE_GLSL}
+${IMPACT_SHAPES}
 ${BUMP}
 ${HEIGHT_FIELD}
 ${CRATER_DETAIL}
 ${MEASURED_ROCKS}
+${ROCKY_WORLDS}
 ${CLOUD_DECKS}
 ${SOLAR_SURFACE}
 #ifdef RINGED
@@ -119,31 +135,12 @@ void main(){
     #endif
   #elif BODY_TYPE == 1
     float pixel = length(fwidth(p));
-    col = uId == 5. ? jovian(p,pixel) : saturnian(p,pixel);
+    col = uId == ID_JUPITER ? jovian(p,pixel) : saturnian(p,pixel);
   #elif BODY_TYPE == 2
     col = iceGiant(p,length(fwidth(p)));
 ${SMALL_WORLDS}
   #else
-    float large = fbm(p*3.3+uSeed,5);
-    float rough = fbm(p*35.0 + vec3(0.,0.,uSeed),4);
-    vec2 coord = vUv + vec2(uSeed*0.19,0.);
-    vec4 surface = uRelief ? texture2D(uImpact,coord) : vec4(0.5);
-    float albedo = surface.r - 0.5;
-    litNormal = normalize(n + impactSlope(n,surface.gb)*1.68);
-    col = mix(uColor,uColor2,clamp(0.22 + large*0.38 + rough*0.2,0.,1.));
-    col *= clamp(0.98 + large*0.46 + rough*0.28 + albedo,0.44,1.51);
-    if (uId == 14.) { // 冥卫一北极的深色沉积
-      col = mix(col, col*vec3(0.88,0.50,0.36),smoothstep(0.62,0.93,p.y+large*0.26));
-    } else if (uId == 15.) { // 土卫八前、后半球的反照率差异和赤道山脊
-      float frost = smoothstep(-0.47,0.43,p.z + 1.1*abs(p.y) + large*0.52 + rough*0.14);
-      col *= mix(vec3(0.28,0.20,0.17),vec3(1.29,1.36,1.41),frost);
-      float ridge = exp(-abs(p.y) * 78.);
-      litNormal = normalize(litNormal + 0.42*ridge*sign(p.y)*cross(n,normalize(vEast)));
-    } else if (uId == 17.) { // 木卫四：密集的亮色溅射痕
-      col *= 0.81;
-      col += max(0.,albedo - 0.02) * 1.39;
-    }
-    basinRelief(p,n,large,rough,col,litNormal);
+    col = crateredWorld(p,n,pixelSpan(p),litNormal);
   #endif
 
   float ndl = dot(n,l);

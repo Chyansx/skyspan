@@ -161,7 +161,7 @@ vec3 saturnian(vec3 p, float pixel) {
 
 #if BODY_TYPE == 2
 vec3 iceGiant(vec3 p, float pixel) {
-  bool neptune = uId==8.;
+  bool neptune = uId == ID_NEPTUNE;
   float lon = atan(p.z,p.x);
   vec2 storm = vec2(atan(sin(lon-.9),cos(lon-.9)),p.y+.32);
   vec2 d = storm/vec2(.212,.089);

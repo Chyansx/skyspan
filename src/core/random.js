@@ -8,3 +8,8 @@ export function mulberry32(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+// 用完整标识固定相位，避免同首字母或同长度的天体共用地形。
+export function bodySeed(id) {
+  return [...id].reduce((n,c) => Math.imul(n,31) + c.charCodeAt(0),0);
+}

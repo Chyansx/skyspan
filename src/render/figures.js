@@ -59,6 +59,8 @@ export function figureOutline(body) {
   });
 }
 
+// 无形变的卫星与矮行星共用高细分球面，近看轮廓更圆滑。
+let sphere;
 export function bodyGeometry(body) {
   const axes = FIGURES[body.id];
   if (GIANT_AXES[body.id]) {
@@ -67,10 +69,12 @@ export function bodyGeometry(body) {
     return new SphereGeometry(1, 224, 112).scale(a/km,b/km,a/km);
   }
   if (RELIEF[body.id]) return new SphereGeometry(1, 320, 160);
-  const large = body.type === 'planet' || body.id === 'sun';
-  const cols = body.type === 'comet' ? 192 : large ? 160 : axes ? 128 : 96;
+  if (!axes) {
+    if (body.type === 'planet' || body.id === 'sun') return new SphereGeometry(1, 160, 80);
+    return sphere ??= new SphereGeometry(1, 256, 128);
+  }
+  const cols = body.type === 'comet' ? 256 : 192;
   const geo = new SphereGeometry(1, cols, cols/2);
-  if (!axes) return geo;
   const pos = geo.attributes.position;
   const p = new Vector3();
   for (let i=0; i<pos.count; i++) {

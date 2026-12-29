@@ -184,7 +184,7 @@ vec3 martian(vec3 p, vec3 n, Landform f, float pixel, out vec3 normal) {
 // Dawn 数值产品包含星体扁率和整体起伏。高低地的颜色取本地相对高差，
 // 不能把高于参考球的赤道地区一概当作山脊。
 vec3 dawnSurface(vec3 p, vec3 n, Landform f, float pixel, out vec3 normal) {
-  bool ceres = uId == 20.;
+  bool ceres = uId == ID_CERES;
   vec3 crust, chips, grain, pits=vec3(0.);
   float provinceN = fbm(p*3.72+uSeed,4);
   float ejecta = reliefFbm(p+provinceN*.019,17.,5,pixel,crust);
@@ -235,16 +235,16 @@ vec3 airless(vec3 p, vec3 n, Landform f, float pixel, out vec3 normal) {
   vec3 pits = vec3(0.);
   float pit = smallPits(p,53.,pixel,pits);
   vec2 deposit = vec2(0.);
-  if (uRelief) {
+  if (uRelief>0.) {
     vec2 bend = vec2(broad+.21*crag,mineral-.35*crag)*vec2(.015,.033);
-    deposit = vec2(texture2D(uImpact,vUv+bend).r,texture2D(uImpact,vUv).g);
+    deposit = uRelief*vec2(texture2D(uImpact,vUv+bend).r,texture2D(uImpact,vUv).g);
   }
   float stain = mineral+.63*broad+.33*crag;
   float scatter = clamp(deposit.g*(1.+.37*fine+.29*crag),0.,1.);
   float terrain = clamp(.99+.57*f.edge+.066*rough+.047*clamp(f.local,-1.5,1.5),.71,1.29);
   vec3 col;
   float wear;
-  if(uId==9.) {
+  if(uId == ID_MOON) {
     // 月海由盆地范围、实际低平地形与细小的玄武岩沉积分布共同限定。
     float plain = (1.-smoothstep(-2.67,-.65,f.km))*(1.-.81*rugged);
     float basalt = deposit.r + .32*stain + .25*plain - .25*rugged;
@@ -269,7 +269,7 @@ vec3 airless(vec3 p, vec3 n, Landform f, float pixel, out vec3 normal) {
   }
   col += (.093*crag+.083*fine+.073*grains+pit)*wear;
   vec3 rock = bed*.00111 + chips*.00041 + regolith*.000143 + pits;
-  normal = normalize(n-f.gradient*(uId==9. ? 1.46 : 2.46) - worldSlope(n,rock)*wear);
+  normal = normalize(n-f.gradient*(uId == ID_MOON ? 1.46 : 2.46) - worldSlope(n,rock)*wear);
   return col*terrain;
 }
 #endif

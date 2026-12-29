@@ -19,7 +19,7 @@ float pixelSpan(vec3 p) {
 }
 #endif
 
-#if BODY_TYPE == 0 || BODY_TYPE == 7 || BODY_TYPE == 9 || BODY_TYPE == 12
+#if (BODY_TYPE == 0 && !defined(MEASURED)) || BODY_TYPE == 9 || BODY_TYPE == 12
 // 不规则天体沿长轴展开 UV。用 UV 纬度处理极点，避免错把本体 Y 轴当成极轴。
 vec3 impactSlope(vec3 n, vec2 encoded) {
   vec3 east = vEast - n*dot(n,vEast);
@@ -47,41 +47,305 @@ float reliefFbm(vec3 p, float freq, int oct, float pixel, out vec3 gradient) {
 }
 #endif
 
-#if BODY_TYPE == 0 && !defined(MEASURED)
-uniform vec4 uBasin;
+#if (BODY_TYPE == 0 && !defined(MEASURED)) || BODY_TYPE == 9 || BODY_TYPE == 12
+vec4 impactAt(vec2 uv) {
+  vec4 flatGround = vec4(128./255.);
+  return uRelief>0. ? mix(flatGround,texture2D(uImpact,uv),uRelief) : flatGround;
+}
 
-// 沿坑底、坑缘和中央峰的径向剖面求坡度。碎石扰动轮廓和反照率，
-// 不把亚像素级的噪声放大成整片陡坡。
+// 从坑底沿向阳切线检查近处的坑壁，浅入射光下保留被边缘遮住的窄阴影。
+float pitShade(vec3 n,float alpha,float pixel) {
+  float sun = dot(n,uSunDir);
+  if (sun>.59 || sun<0. || pixel>.022 || uRelief<=0.) return 0.;
+  vec3 east = normalize(vEast-n*dot(n,vEast));
+  vec2 ray = vec2(dot(uSunDir,east),dot(uSunDir,cross(n,east)));
+  vec2 stepUV = ray/vec2(2048.*max(.042,cos((vUv.y-.5)*PI)),1024.);
+  float level = max(0.,log2(325.95*pixel));
+  float slope = 0.;
+  float span = 1.8*exp2(level);
+  for(int i=0;i<4;i++) {
+    float sampleA = textureLod(uImpact,vUv+stepUV*span,level).a;
+    float dh = mix(128./255.,sampleA,uRelief)-alpha;
+    slope = max(slope,dh*16./span-span*.00153);
+    span *= 2.19;
+    level += .43;
+  }
+  return smoothstep(.017,.18,slope-sun)*(1.-smoothstep(.42,.59,sun))*(1.-smoothstep(.008,.022,pixel))
+         *(1.-smoothstep(.87,.99,abs(2.*vUv.y-1.)));
+}
+#endif
+
+#if BODY_TYPE == 0 && !defined(MEASURED)
+// 标志性盆地的位置在本体上固定。高频塌陷只在近景中参与坡度和溅射色。
 void basinRelief(vec3 p, vec3 n, float large, float rough, inout vec3 col, inout vec3 litNormal) {
-  if (uBasin.w <= 0.) return;
+  if (uBasin.w<=0.) return;
   vec3 center = normalize(uBasin.xyz);
   vec3 delta = p-center;
   float dist = length(delta);
-  float warp = 1. + 0.025*rough + 0.052*large;
+  float warp = 1.+.049*rough+.067*large;
   float r = dist*warp/uBasin.w;
-  float base = 1. - smoothstep(0.54,0.99,r);
-  float rim = smoothstep(0.85,0.99,r) - smoothstep(0.99,1.26,r);
-  float peak = 1.-smoothstep(0.026,0.26,r);
-  float wall = smoothstep(0.42,0.76,r)*(1.-smoothstep(0.76,0.98,r));
-  float profile = 0.025*(stepSlope(0.85,0.99,r)-stepSlope(0.99,1.26,r))
-                + 0.090*stepSlope(0.54,0.99,r) - 0.059*stepSlope(0.026,0.26,r);
-  vec3 gradient = delta * (warp*profile/max(dist,1.e-5));
-  float tone = 1. + 0.15*rim + 0.17*peak - 0.095*wall;
-  if (uId == 18.) { // 土卫三的古老大坑内壁已松弛，伊萨卡峡谷从附近穿过。
-    float d = dot(p,center) + 0.12 + large*0.06 + rough*0.009;
-    float reach = smoothstep(-0.28,0.45,p.x+0.75*p.z+large*0.22);
-    float scar = (1.-smoothstep(0.012,0.036,abs(d))) * reach;
-    gradient = 0.53*gradient + center*(0.014*uBasin.w*reach*sign(d)*stepSlope(0.012,0.036,abs(d)));
-    tone -= 0.20*scar;
-  } else if (uId == 19.) { // 天卫二冰环位于暗色坑底。
-    float ring = 1.-smoothstep(0.06,0.21,abs(0.59-r));
-    col = mix(col*0.78,vec3(0.97,0.95,0.92),0.94*ring);
-    tone -= 0.15*base;
+  float base = 1.-smoothstep(.61,.985,r);
+  float rim = smoothstep(.85,.99,r)-smoothstep(.99,1.26,r);
+  float peak = 1.-smoothstep(.012,.209,r);
+  float wall = smoothstep(.42,.76,r)*(1.-smoothstep(.76,.98,r));
+  float ledge = .811+.062*rough+.049*large;
+  float px = pixelSpan(p)/uBasin.w;
+  vec3 rock;
+  float fracture = reliefFbm(delta/uBasin.w,12.,4,px,rock);
+  float cut = max(0.,r+fracture*(.047*peak+.02*wall));
+  float profile = (basinHeight(cut+.004)-basinHeight(cut-.004))/.008;
+  vec3 sun = uSunDir*mat3(modelMatrix)/uRadius;
+  vec3 along = sun-p*dot(sun,p);
+  float rise = dot(p,sun)/max(.001,length(along));
+  float advance = dot(delta,along)/(uBasin.w*max(.001,length(along)));
+  float toRim = max(0.,sqrt(max(0.,.96-r*r+advance*advance))-advance);
+  float horizon = basinHeight(.99)-basinHeight(r)-toRim*(rise+.5*uBasin.w*toRim);
+  float shadow = smoothstep(-.016,.028,horizon)*(1.-smoothstep(.79,.98,r));
+  profile += .013*(stepSlope(ledge-.088,ledge,r)-stepSlope(ledge,ledge+.076,r));
+  vec3 gradient = delta*(warp*profile/max(dist,1.e-5));
+  // 中央峰和内壁上有折断的岩面，坡上明暗跟随太阳而动。
+  float talus = .81*wall+.28*base+.94*peak+.43*rim;
+  float soft = min(.38,.047+px*29.);
+  gradient -= rock*(2.*smoothstep(-soft,soft,fracture)-1.)*talus*.0061;
+  float tone = 1.+.14*rim+.15*peak-.13*wall-.027*base;
+  tone += (.062-.29*abs(fracture))*talus;
+  tone += (.13*wall+.11*peak)*rough;
+  tone *= 1.-.58*shadow;
+  if (uId==ID_TETHYS) { // 冰壳松弛的奥德修斯与伊萨卡峡谷
+    float d = dot(p,center)+.12+large*.06+rough*.009;
+    float reach = smoothstep(-.28,.45,p.x+.75*p.z+large*.22);
+    float scar = (1.-smoothstep(.006,.032,abs(d)))*reach;
+    gradient += center*(.0068*reach*sign(d)*stepSlope(.006,.032,abs(d)));
+    tone -= .146*scar;
+  } else if (uId==ID_UMBRIEL) {
+    float ring = 1.-smoothstep(.053,.19,abs(.59-r+.067*rough));
+    col = mix(col*.92,vec3(.95,.94,.92),.91*ring);
+    tone -= .21*base;
+  } else if (uId==ID_PHOBOS || uId==ID_PROTEUS || uId==ID_AMALTHEA) {
+    tone += .18*rim-.10*base+.09*rough*wall;
   }
-  float fade = 1.-smoothstep(0.028,0.16,pixelSpan(p)/uBasin.w);
+  float fade = 1.-smoothstep(.028,.16,px);
   gradient = (gradient-p*dot(gradient,p))/length(vPosL);
-  litNormal = normalize(n - fade*worldSlope(n,gradient) + (litNormal-n)*(1.-base*0.63));
+  litNormal = normalize(n-fade*worldSlope(n,gradient)+(litNormal-n)*(1.-base*.31));
   col *= mix(1.,tone,fade);
+}
+#endif
+`;
+
+// 两个着色阶段共用坑底、中央峰与边缘的剖面。撞击场的 A 通道单位为 16 个格距。
+export const IMPACT_SHAPES = /* glsl */`
+#if BODY_TYPE == 0 && !defined(MEASURED)
+#define USE_ROCK_OFFSET
+uniform vec4 uBasin;
+
+float basinHeight(float r) {
+  float rim = smoothstep(.85,.99,r)-smoothstep(.99,1.26,r);
+  float peak = 1.-smoothstep(.012,.209,r);
+  float bowl = 1.-smoothstep(.61,.985,r);
+  return (.029*rim+.067*peak-.109*bowl)*(uId==ID_TETHYS ? .53 : 1.);
+}
+float iceRidge(vec3 p) {
+  return (.82-.46*p.z)*(.38+.62*smoothstep(-.06,.83,p.x-.54*p.z));
+}
+float rockOffset(vec3 p,vec2 uv) {
+  float offset = 0.;
+  if (uRelief>0.) {
+    float alpha = textureLod(uImpact,uv,1.88).a;
+    offset = (alpha-128./255.)*PI/64.*uRelief*(1.-smoothstep(.93,1.,abs(2.*uv.y-1.)));
+  }
+  if (uBasin.w>0.) {
+    float r = length(p-normalize(uBasin.xyz))/uBasin.w;
+    offset = mix(offset,.33*offset,smoothstep(.04,.42,1.-r))+uBasin.w*basinHeight(r);
+  }
+  if (uId==ID_IAPETUS) offset += .018*iceRidge(p)*(1.-smoothstep(.001,.036,abs(p.y)));
+  return offset;
+}
+#endif
+`;
+
+// 同一撞击场用于坡影、坑壁遮蔽与溅射层。材料决定新坑能露出多少新鲜冰或碎屑。
+export const ROCKY_WORLDS = /* glsl */`
+#if BODY_TYPE == 0 && !defined(MEASURED)
+#ifndef AXIAL_UV
+// 木卫四的大型多环构造在断裂处错开，保留间断的微弱同心陡坎。
+float ringBasin(vec3 p,vec3 center,float radius,float breakage,float crag,float pixel,inout vec3 slope) {
+  vec3 axis = p-center;
+  float r = length(axis)/radius;
+  float d = r+.046*breakage+.024*crag;
+  float phase = 42.*d+1.4*sin(11.*d);
+  float terrace = smoothstep(.19,.45,d)*(1.-smoothstep(.79,1.11,d));
+  float gaps = smoothstep(-.41,.17,breakage+.48*crag);
+  float fade = 1.-smoothstep(.017,.052,pixel/radius);
+  float mask = terrace*gaps*fade;
+  slope += mask*axis*(.152*cos(phase)+.079*cos(2.*phase))/max(.001,r*radius);
+  return .24*(1.-smoothstep(.055,.26,d))+.083*mask*sin(phase);
+}
+
+// 低角度分叉的崖壁和地堑，局部沉积压低坡度。
+float chasma(vec3 p,vec3 axis,float offset,float width,float warp,float visible,inout vec3 slope) {
+  float d = dot(p,axis)+offset+warp;
+  float r = abs(d)/width;
+  float trench = 1.-smoothstep(.12,.86,r);
+  float rim = smoothstep(.59,.94,r)-smoothstep(.94,1.4,r);
+  slope += visible*axis*sign(d)*(.24*stepSlope(.12,.86,r)+.052*(stepSlope(.59,.94,r)-stepSlope(.94,1.4,r)));
+  return visible*(.12*rim-.10*trench);
+}
+#endif
+
+vec3 crateredWorld(vec3 p, vec3 n, float pixel, out vec3 normal) {
+  vec3 seed = p+vec3(.731,uSeed*.13,3.1);
+  vec3 g1,g2,g3,g4;
+  float province = reliefFbm(seed,2.35,4,pixel,g1);
+  float strata = reliefFbm(seed+province*.024,11.5,4,pixel,g2);
+  float chips = reliefFbm(seed+strata*.003,44.,4,pixel,g3);
+  float dust = reliefFbm(seed,166.,4,pixel,g4);
+  vec4 field = impactAt(vUv);
+  float obstruction = pitShade(n,field.a,pixel);
+  if (uBasin.w>0.) {
+    float d = distance(p,normalize(uBasin.xyz))/uBasin.w;
+    float pitVisibility = .29+.71*smoothstep(.83,1.21,d+.06*strata);
+    field = mix(vec4(128./255.),field,pitVisibility);
+    obstruction *= pitVisibility;
+  }
+  float albedo = field.r-128./255.;
+  float fresh = max(0.,albedo-.048);
+  float paint = province+.45*strata+.23*chips;
+  float depth = 1.;
+  float scatter = .73;
+  float wear = 1.;
+  float relief = field.a-128./255.;
+  vec3 color = mix(uColor,uColor2,clamp(.14+.48*paint+.16*chips,0.,1.));
+  vec3 slope = vec3(0.);
+  vec3 fine = vec3(0.), grain;
+  float pits = smallPits(p,28.,pixel,fine);
+  float reliefTone = .058*strata+.082*chips+.117*dust+pits;
+  float fleck = reliefFbm(seed,365.,3,pixel,grain);
+  float noise = .079*province + reliefTone + .134*fleck;
+  #ifdef AXIAL_UV
+    float exposed = smoothstep(-.04,.37,strata+.32*chips+.36*province+relief);
+    // 微重力下的暗色积尘与崩落露出的块状岩面。
+    wear = .82+1.15*exposed;
+    slope += .0035*g1;
+    if (uId==ID_PHOBOS) {
+      // 绕过斯蒂克尼坑的沟链：同一组槽谷在裸岩上中断。
+      vec3 axis = normalize(vec3(.70,-.23,-.69));
+      float q = dot(p,axis)+.041*province+.009*strata;
+      float a = 161.*q+1.23*sin(19.*q)+.94*cos(32.*q);
+      float area = smoothstep(-.38,.06,.24-abs(q)+.46*province+.26*chips);
+      float mask = area*smoothstep(-.32,.28,.62*strata+.83*chips+.12)*(1.-smoothstep(.007,.022,pixel));
+      float line = (.5+.5*sin(a));
+      slope -= mask*axis*(.34*line*line*cos(a));
+      color = mix(vec3(.34,.281,.243),vec3(.603,.551,.488),exposed*.33+.45);
+      color += vec3(.008,.046,.074)*smoothstep(.54,.94,p.z+.52*strata);
+      color -= mask*.068*line*line*line;
+      depth = 1.19;
+    } else if (uId==ID_DEIMOS) {
+      float streak = smoothstep(.09,.61,strata+.36*chips-.26*province+relief);
+      color = mix(vec3(.422,.362,.336),vec3(.718,.65,.576),.17+.74*streak);
+      depth = .62;
+      wear *= .48;
+    } else if (uId==ID_AMALTHEA) {
+      color = mix(vec3(.315,.153,.119),vec3(.73,.394,.247),clamp(.44+.53*paint+.32*exposed,0.,1.));
+      color += vec3(.32,.25,.16)*smoothstep(.52,.79,paint+2.2*relief);
+      scatter = .54;
+    } else if (uId==ID_HAUMEA) {
+      // 椭球赤道附近的小片暗红色区域。
+      float spot = 1.-smoothstep(.72,1.17,length((p-vec3(-.89,-.11,.43))*vec3(2.6,3.7,2.12))+.42*paint);
+      color = mix(vec3(.818,.835,.845),vec3(.535,.379,.326),spot*.69);
+      color -= vec3(.046,.065,.071)*smoothstep(.14,.41,paint);
+      depth = .41;
+      wear *= .35;
+      noise *= .49;
+    } else if (uId==ID_PROTEUS) {
+      color = mix(vec3(.315,.321,.327),vec3(.539,.496,.453),.29+.45*exposed+.34*province);
+      depth = 1.21;
+      scatter = .73;
+    } else if (uId==ID_PALLAS) {
+      color = mix(vec3(.358,.373,.396),vec3(.652,.637,.584),.44+.34*exposed+.41*paint);
+      depth = 1.15;
+    } else { // 健神星，较暗的碳质表面
+      color = mix(vec3(.306,.293,.283),vec3(.468,.492,.514),.51+.51*paint+.23*exposed);
+      scatter = .54;
+      depth = .85;
+    }
+  #else
+    if (uId==ID_CALLISTO) {
+      color = mix(vec3(.194,.152,.136),vec3(.483,.447,.394),clamp(.48+.72*paint+.17*chips,0.,1.));
+      float basin = ringBasin(p,normalize(vec3(.54,.257,.80)),.706,province,strata,pixel,slope);
+      basin += ringBasin(p,normalize(vec3(-.673,.504,.542)),.48,province,strata,pixel,slope);
+      color += vec3(.94,.81,.68)*basin;
+      color += vec3(.56,.71,.87)*pow(fresh,.82);
+      color += vec3(.68,.77,.86)*smoothstep(.24,.59,chips+.38*dust)*smoothstep(-.08,.53,paint);
+      scatter = .64;
+      depth = .87;
+      noise *= .75;
+    } else if (uId==ID_IAPETUS) {
+      float frostLine = p.z+.89*abs(p.y)-.26+.45*paint+.17*chips;
+      float frost = smoothstep(-.116,.171,frostLine+1.39*relief);
+      vec3 soot = mix(vec3(.109,.079,.068),vec3(.393,.262,.193),.49+paint);
+      color = mix(soot,vec3(.82,.797,.749)+.063*province,frost);
+      float dy = p.y+.003*strata+.0017*chips;
+      float mount = iceRidge(p)*(.86+.39*strata+.19*chips);
+      slope.y -= .018*mount*sign(dy)*stepSlope(.001,.036,abs(dy));
+      color += .121*mount*(1.-smoothstep(.003,.022,abs(dy)));
+      scatter = .43+.42*frost;
+      noise *= .56+.36*frost;
+    } else if (uId==ID_CHARON) {
+      // 北极红色沉积、赤道断崖和较年轻的南半球平原。
+      float line = p.y+.21*p.x-.053+.068*province+.019*strata;
+      float cap = smoothstep(.59,.96,p.y+.17*paint+.032*chips);
+      float plain = smoothstep(-.103,.015,-line+.09*paint);
+      color = mix(vec3(.602,.579,.556),vec3(.653,.653,.635),plain);
+      color = mix(color,vec3(.405,.22,.151)+.118*paint,.92*cap);
+      color += chasma(p,vec3(.21,1.,0.),-.053,.036,.068*province+.019*strata,1.,slope);
+      color += chasma(p,vec3(.24,.96,-.17),-.08,.017,.062*province+.017*chips,
+                      smoothstep(-.7,.09,p.x-.22*p.z+.24*strata),slope);
+      depth = 1.-.63*plain;
+      scatter = .74-.38*plain;
+      wear -= .26*plain;
+    } else if (uId==ID_ERIS || uId==ID_MAKEMAKE) {
+      // 这两颗矮行星没有全球测绘。用不同覆盖程度的挥发性霜层表现颜色差别。
+      bool eris = uId==ID_ERIS;
+      float ice = smoothstep(.02,.43,.16+abs(p.y)*.29+.48*paint-1.42*relief);
+      vec3 base = eris ? vec3(.69,.674,.639) : vec3(.512,.26,.155);
+      vec3 frost = eris ? vec3(.927,.952,.973) : vec3(.817,.578,.395);
+      color = mix(base,frost,ice);
+      color += vec3(.12,.19,.22)*smoothstep(.71,1.,abs(p.y)+.23*paint);
+      noise *= eris ? .41 : .65;
+      depth = eris ? .22 : .53;
+      wear = (eris ? .43 : .68)*(1.-.53*ice);
+      scatter = .39;
+    } else if (uId==ID_RHEA) {
+      color = mix(vec3(.619,.591,.541),vec3(.864,.857,.828),.36+.52*paint+.17*p.z);
+      vec3 side = normalize(vec3(.49,.8,-.11));
+      float plane = dot(p,side)+.12*province+.028*strata;
+      float mask = smoothstep(-.12,.39,-p.z+.29*paint);
+      float filament = 1.-smoothstep(.004,.018+pixel,abs(abs(plane)-.058));
+      color += .18*mask*filament+.058*mask*(1.-smoothstep(.01,.14,abs(plane)));
+      slope += .0016*mask*side*sign(plane)*stepSlope(.026,.078,abs(plane));
+      scatter = 1.05;
+    } else if (uId==ID_OBERON) {
+      color = mix(vec3(.375,.294,.262),vec3(.622,.591,.56),.48+.49*paint+.14*chips);
+      color += vec3(.79,.92,1.)*fresh;
+      depth = .87;
+    } else if (uId==ID_UMBRIEL) {
+      color = vec3(.364,.348,.333)+vec3(.062,.096,.144)*province;
+    } else {
+      // 土卫一与土卫三浅蓝的赤道带，前者暖色坑底更明显。
+      float band = 1.-smoothstep(.04,.37,abs(p.y+.084*province));
+      color = mix(uColor,uColor2,.16+.51*paint);
+      color -= (uId==ID_MIMAS ? vec3(.112,.091,.05) : vec3(.141,.083,.023))*band;
+      color += vec3(.055,.018,-.022)*strata;
+      depth = uId==ID_MIMAS ? 1.14 : .91;
+      scatter = .78;
+    }
+  #endif
+  slope += wear*(.0039*g2+.00131*g3+.000301*g4+.000115*grain+fine);
+  normal = normalize(n+impactSlope(n,field.gb)*(1.65*depth)-worldSlope(n,slope));
+  color += noise + albedo*scatter + clamp(relief,-.28,.2)*.12;
+  color *= 1.-min(1.,depth)*.67*obstruction;
+  basinRelief(p,n,province,strata,color,normal);
+  return color;
 }
 #endif
 `;
@@ -108,9 +372,9 @@ export const SMALL_WORLDS = /* glsl */`
     col = mix(col,vec3(0.66,0.65,0.63),ice*0.52);
   #elif BODY_TYPE == 9
     // 冰壳卫星。用球面上的扭曲等值线产生多代交叠断裂，不依赖经纬图的极点。
-    bool europa = uId == 10.;
-    bool enceladus = uId == 11.;
-    bool triton = uId == 13.;
+    bool europa = uId == ID_EUROPA;
+    bool enceladus = uId == ID_ENCELADUS;
+    bool triton = uId == ID_TRITON;
     vec3 field = p + vec3(uSeed*0.17, 0.38, 7.8);
     float pixel = pixelSpan(p);
     vec3 plate, crystals, grain;
@@ -130,7 +394,7 @@ export const SMALL_WORLDS = /* glsl */`
     float aa = min(pixel*5.,0.06);
     float stain = 1. - smoothstep(0.012,0.102,cracks);
     float rime = 1. - smoothstep(0.,0.016+aa*0.5,abs(cracks-0.028));
-    vec4 pits = uRelief ? texture2D(uImpact,vUv+vec2(0.23*uSeed,0.)) : vec4(0.5);
+    vec4 pits = impactAt(vUv);
     float pock = europa ? 0.04 : enceladus ? 0.19 : triton ? 0.12 : 0.65;
     vec3 relief = 0.0032*plate + 0.00175*grain + 0.00033*crystals;
     if (europa) {
@@ -142,7 +406,7 @@ export const SMALL_WORLDS = /* glsl */`
       float cap = 1.-smoothstep(-0.45,-0.12,p.y+large*0.28+0.16*bands);
       col = mix(vec3(0.61,0.58,0.53),vec3(0.92,0.86,0.81),cap);
       col += vec3(0.38,0.24,0.18)*large - 0.085*stain;
-    } else if (uId == 21.) {
+    } else if (uId == ID_DIONE) {
       // 土卫四：冰崖的亮面沿裂隙延伸，背向运动的一侧有多条长弧。
       float slope = smoothstep(-0.41,0.6, -p.z + large*0.36);
       vec3 axis = normalize(vec3(-0.3,0.93,0.45));
@@ -154,7 +418,7 @@ export const SMALL_WORLDS = /* glsl */`
       col = mix(col,vec3(0.96,0.96,0.93),cliffs);
       relief -= 0.0016*slope*axis*sign(plane)*sign(arc-0.025)*stepSlope(0.004,0.019+aa*0.31,abs(arc-0.025));
       pock = 0.94;
-    } else if (uId == 22.) {
+    } else if (uId == ID_MIRANDA) {
       // 天卫五：暗色旧地形穿插方向各异的卵形冕区，内部带有一层层槽沟。
       vec2 q = vec2(0.85*p.x-0.52*p.z,0.52*p.x+0.85*p.z);
       float coronaA = length(vec2(q.x*1.65,p.y + 0.06)) + 1.8*max(0.,-q.y);
@@ -182,9 +446,9 @@ export const SMALL_WORLDS = /* glsl */`
       }
       relief += radial * (0.26*terrace*fade*cos(wave) - 0.006*stepSlope(0.51,0.58,zone));
       pock = 1.18 - 0.86*crust;
-    } else if (uId == 23. || uId == 24.) {
+    } else if (uId == ID_ARIEL || uId == ID_TITANIA) {
       // 天卫一的分支峡谷与天卫三较长的裂谷，沟底较平坦，老地层保留撞击坑。
-      bool ariel = uId == 23.;
+      bool ariel = uId == ID_ARIEL;
       vec3 beltAxis = normalize(vec3(0.28,-0.95,0.37));
       vec3 faultAxis = normalize(vec3(-0.71,0.18,0.85));
       vec3 branchAxis = normalize(vec3(0.56,0.69,-0.45));
@@ -244,7 +508,7 @@ export const SMALL_WORLDS = /* glsl */`
     float heart = (1.-smoothstep(0.76,1.08,min(west,east)+0.09*ridge)) * smoothstep(0.48,0.78,-p.x);
     float plain = smoothstep(0.20,0.82,abs(p.y)+highland*0.56+0.21*ridge);
     float dark = 1.-smoothstep(0.07,0.36,abs(p.y+0.08 + 0.24*highland + 0.09*ridge));
-    vec4 craters = uRelief ? texture2D(uImpact, vUv + vec2(0.604,0.)) : vec4(0.5);
+    vec4 craters = impactAt(vUv);
     col = mix(vec3(0.70,0.51,0.38),vec3(0.84,0.78,0.72),plain);
     col = mix(col,vec3(0.27,0.135,0.096),dark*0.88);
     col += highland*0.22 + ridge*0.19 + fleck*0.15 + (craters.r-0.5)*0.78;

@@ -1,3 +1,13 @@
+// 着色器的天体标识由此表生成，多个同类天体可共用一份程序。
+export const BODY_UIDS = {
+  sun: 0, mercury: 1, venus: 2, earth: 3, mars: 4,
+  jupiter: 5, saturn: 6, uranus: 7, neptune: 8, moon: 9,
+  europa: 10, enceladus: 11, ganymede: 12, triton: 13, charon: 14, iapetus: 15, mimas: 16, callisto: 17,
+  tethys: 18, umbriel: 19, ceres: 20, dione: 21, miranda: 22, ariel: 23, titania: 24, vesta: 25,
+  rhea: 26, oberon: 27, proteus: 28, haumea: 29, makemake: 30, eris: 31, amalthea: 32,
+  phobos: 33, deimos: 34, pallas: 35, hygiea: 36, halley: 37, encke: 38, '67p': 39
+};
+
 // 美术用的相对半轴和表面起伏。用于示意外形，不作为测量值，也不改动轨道和资料中的平均半径。
 // 顺序为长轴、极轴、横轴、起伏幅度。未列出的天体沿用球面。
 export const FIGURES = {
@@ -28,7 +38,9 @@ export const BASINS = {
   mimas:   [-0.36, -0.03,  0.93, 0.33],  // 赫歇尔
   tethys:  [-0.52,  0.54,  0.66, 0.42],  // 奥德修斯
   umbriel: [-0.83, -0.14, -0.54, 0.11],  // 乌文达
-  phobos:  [ 0.66,  0.02,  0.75, 0.39]   // 斯蒂克尼
+  phobos:  [ 0.66,  0.02,  0.75, 0.39],  // 斯蒂克尼
+  amalthea:[-0.41,  0.38,  0.83, 0.44],  // 潘
+  proteus: [-0.82, -0.10,  0.56, 0.54]   // 法罗斯
 };
 
 export function figureExtent(body) {
