@@ -4,7 +4,7 @@ vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
 vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
 vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}
 vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
-float snoise(vec3 v){
+float snoise(vec3 v, out vec3 gradient){
   const vec2 C=vec2(1.0/6.0,1.0/3.0);
   const vec4 D=vec4(0.0,0.5,1.0,2.0);
   vec3 i=floor(v+dot(v,C.yyy));
@@ -43,8 +43,15 @@ float snoise(vec3 v){
   vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
   p0*=norm.x;p1*=norm.y;p2*=norm.z;p3*=norm.w;
   vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0);
-  m=m*m;
-  return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+  vec4 h0=vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3));
+  // 同时对四个角的 m⁴·(p·x) 求导。仅要噪声值的调用可由编译器消去梯度。
+  vec4 m2=m*m, m4=m2*m2;
+  gradient=42.0*(mat4x3(p0,p1,p2,p3)*m4 - 8.0*mat4x3(x0,x1,x2,x3)*(m2*m*h0));
+  return 42.0*dot(m4,h0);
+}
+float snoise(vec3 v){
+  vec3 unused;
+  return snoise(v, unused);
 }
 float fbm(vec3 p, int oct){
   float s=0.0,a=0.5,f=1.0;

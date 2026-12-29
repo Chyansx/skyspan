@@ -110,10 +110,8 @@ void main(){
     float erosion = fbm(p*34.0 + vec3(terr*3.,fine*2.,dark),4);
     float highland = fbm(p*6.7 + vec3(erosion*0.58,fine,terr),4);
     vec4 dust = uRelief ? texture2D(uImpact,vUv+vec2(0.28,0.)) : vec4(0.5);
-    vec3 east = normalize(vEast);
-    vec3 north = normalize(cross(n,east));
     float relief = 0.67 * (1.0 - 0.86*(capN+capS));
-    litNormal = normalize(n + relief * ((dust.g-0.5)*east+(dust.b-0.5)*north));
+    litNormal = normalize(n + relief*impactSlope(n,dust.gb));
     float slope = smoothstep(0.,0.39,0.7*dark + highland - 0.21*terr);
     col = mix(col,vec3(0.32,0.23,0.18),0.52*slope*(1.-capN-capS));
     col *= 0.96 + 0.24*fine + 0.15*erosion + 0.62*(dust.r-0.5);
@@ -220,11 +218,7 @@ ${SMALL_WORLDS}
       maria = smoothstep(0.17,0.88,lava) * (0.86+0.11*rough);
     }
     float albedo = surface.r - 0.5;
-    vec3 east = normalize(vEast);
-    vec3 north = normalize(cross(n,east));
-    vec2 slopes = (surface.gb-vec2(0.502)) * (1.68 - 1.02*maria);
-    slopes *= 1.0 - smoothstep(0.993,1.0,abs(p.y));
-    litNormal = normalize(n + slopes.x*east + slopes.y*north);
+    litNormal = normalize(n + impactSlope(n,surface.gb)*(1.68-1.02*maria));
     if (moon) {
       col = mix(vec3(0.765,0.749,0.738),vec3(0.344,0.354,0.367),maria);
       col += (large*0.166 + rough*0.146 + albedo*1.52) * (1. - maria*0.34);
@@ -238,7 +232,7 @@ ${SMALL_WORLDS}
         float frost = smoothstep(-0.47,0.43,p.z + 1.1*abs(p.y) + large*0.52 + rough*0.14);
         col *= mix(vec3(0.28,0.20,0.17),vec3(1.29,1.36,1.41),frost);
         float ridge = exp(-abs(p.y) * 78.);
-        litNormal = normalize(litNormal + 0.42*ridge*sign(p.y)*north);
+        litNormal = normalize(litNormal + 0.42*ridge*sign(p.y)*cross(n,normalize(vEast)));
       } else if (uId == 17.) { // 木卫四：密集的亮色溅射痕
         col *= 0.81;
         col += max(0.,albedo - 0.02) * 1.39;
@@ -267,6 +261,11 @@ ${SMALL_WORLDS}
   #endif
   col *= light * (0.81 + 0.19 * sqrt(mu));
   col += pow(1. - mu, 3.0) * uAtmo * (0.09 + 0.9*day);
+  #if BODY_TYPE == 0 || BODY_TYPE == 7 || (BODY_TYPE >= 8 && BODY_TYPE != 11)
+    // 明亮冰面和矿物沉积处按最亮通道平滑收束，保留颜色比例与向阳坡的层次。
+    float excess = max(0.,max(col.r,max(col.g,col.b))-0.75);
+    col *= (0.75 + 0.25*excess/(excess+0.25))/(0.75+excess);
+  #endif
   gl_FragColor = vec4(col, 1.);
   #endif
 }
