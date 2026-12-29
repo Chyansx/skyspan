@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { EARTH_R, SHELL, EarthDetail, earthFrame, surfaceWindow, coversFootprint } from '../../src/render/EarthDetail.js';
 import { createPatchJob, stepPatchJob } from '../../src/render/patchCore.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG, decodeElevBytes } from '../../src/data/elevation.js';
-import { setElevGrid, elevationAt, elevationLabel, realElevation, localRelief, landFineDetail, seafloorDetail } from '../../src/core/terrain.js';
+import { setElevGrid, elevationAt, elevationLabel, realElevation, localRelief, landElevation, oceanDepth, landFineDetail, seafloorDetail } from '../../src/core/terrain.js';
 
 const footprint = (lat, lon, alt, aspect, tilt = 0, heading = 0) => {
   const st = {lat, lon, alt, aspect, tilt, heading, h: 900, w: 900*aspect};
@@ -125,6 +125,34 @@ test('相同地表的整块与分帧高程计算一致，探针读数不叠加�
   assert.ok(a.hs.some(h => h > 5000));
   const height = elevationAt(point.lon, point.lat).elevation;
   assert.ok(Math.abs(height - realElevation(point.lon,point.lat)) < 1e-6);
+});
+
+test('高倍地形缓存锚定地理坐标，跨窗口平移和逐行恢复不改变山脊或日界线', () => {
+  setElevGrid(decodeElevBytes(readFileSync(new URL('../../public/data/elevation.bin',import.meta.url))));
+  for (const [lon,lat] of [[97.85,24.15],[86.925,27.988],[180,20]]) {
+    const args = { lon, lat, pxPerRad:6e7, zoom:220000, w:120, h:80, q:1 };
+    const a = createPatchJob(args);
+    const step = args.w / (a.pw * args.pxPerRad) * 180/Math.PI;
+    const shift = 19;
+    const b = createPatchJob({...args, lon:(lon === 180 ? -180 : lon) + shift*step});
+    stepPatchJob(a,Infinity);
+    let rows = 0;
+    while (!stepPatchJob(b,0)) assert.ok(++rows <= b.ph*2);
+    for (let y = 0; y < a.ph; y += 3) {
+      for (let x = shift; x < a.pw; x += 4) {
+        const i = y*a.pw+x;
+        assert.equal(a.types[i],b.types[i-shift]);
+        assert.ok(Math.abs(a.hs[i]-b.hs[i-shift]) < 0.001);
+        // 对照同一地点逐点计算的绘图起伏，不使用地表探针作纹理参考。
+        const u = lon + (x + 0.5 - a.pw/2)*step, v = lat - (y + 0.5 - a.ph/2)*step;
+        const land = a.types[i] !== 0;
+        const base = land ? landElevation(u,v) : oceanDepth(u,v);
+        const detail = land ? landFineDetail(u,v,base,step*111320) : seafloorDetail(u,v,base,step*111320);
+        const ref = base + detail * (a.types[i] === 3 ? 0.28 : 1);
+        assert.ok(Math.abs(a.hs[i]-ref) < 0.02);
+      }
+    }
+  }
 });
 
 test('湖面按水体取值，岛屿在地表纹理与射线读数中均为陆地', () => {

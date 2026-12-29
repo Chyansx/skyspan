@@ -2,7 +2,7 @@
 // 主线程分帧回退（stepPatchJob，budgetMs=7）与 Worker 分段计算共用同一份代码，
 // 保证两路输出逐像素一致。
 import { getLandPolygons, getIcePolygons, getLakePolygons } from '../data/coastlines.js';
-import { elevationColorLUT, realElevation, landElevation, oceanDepth, landFineDetail, seafloorDetail } from '../core/terrain.js';
+import { elevationColorLUT, realElevation, createReliefSampler } from '../core/terrain.js';
 import { ELEV_DEG } from '../data/elevation.js';
 import { rasterTypes } from './raster.js';
 
@@ -39,8 +39,11 @@ export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q, ice = true }
   if (ice) rasterTypes(types, pw, ph, getIcePolygons(), ax, bx, ay, by, (p) => (p.shelf ? 4 : 3), 360 * ax);
 
   const hs = new Float32Array(pw * ph);
+  const latStep = h/(ph*s);
+  const coarse = (q < 0.99 && !near) || latStep >= ELEV_DEG;
+  const relief = coarse ? null : createReliefSampler(latStep, lon - w/(2*s));
   return {
-    lon, lat, zoom, pxPerRad, w, h, q, near, pw, ph, types, hs,
+    lon, lat, zoom, pxPerRad, w, h, q, near, pw, ph, types, hs, relief,
     img: { data: new Uint8ClampedArray(pw * ph * 4), width: pw, height: ph },
     phase: 0, row: 0, t0
   };
@@ -59,33 +62,22 @@ export function stepPatchJob(j, budgetMs = 7) {
 
   // ---- 阶段 0：逐像素真实高程采样（双三次格网 + 细节噪声，按类型分支） ----
   if (j.phase === 0) {
-    const coarse = (j.q < 0.99 && !j.near) || latStep >= ELEV_DEG;
     while (j.row < ph) {
       const y = j.row;
       const lat = camLat - (y + 0.5 - ph/2)*latStep;
       const laOk = Math.max(-89.99, Math.min(89.99, lat));
-      // 经纬等距纹理的南北采样间距较大，按它裁掉会混叠的高频。
-      const mpp = latStep * 111320;
       const base = y * pw;
       for (let x = 0; x < pw; x++) {
-        const lonRaw = camLon + (x + 0.5 - pw/2)*lonStep;
-        const lon = ((lonRaw + 540) % 360) - 180;
+        // 使用未折返的经度排列缓存列。高程按 360° 取模，细节按单位球方向取样。
+        const lon = camLon + (x + 0.5 - pw/2)*lonStep;
         const tp = types[base + x];
-        if (coarse) {
-          // 格网尺度的远景和大范围预览只做双三次插值，避免在山体阴影中出现方格。
-          const h = realElevation(lon, laOk);
-          hs[base+x] = tp === 2 || tp === 4 ? 0 : tp === 0 ? Math.min(0,h) : Math.max(0,h);
-        } else if (tp === 2 || tp === 4) {
-          hs[base + x] = 0;                       // 湖泊 / 浮冰架：海平面
-        } else if (tp === 3) {
-          const b = landElevation(lon, laOk);
-          hs[base + x] = b + landFineDetail(lon, laOk, b, mpp) * 0.28;
-        } else if (tp === 1) {
-          const b = landElevation(lon, laOk);
-          hs[base + x] = b + landFineDetail(lon, laOk, b, mpp);
+        if (tp === 2 || tp === 4) continue;
+        if (j.relief) {
+          hs[base+x] = j.relief(lon, laOk, tp);
         } else {
-          const b = oceanDepth(lon, laOk);
-          hs[base + x] = b + seafloorDetail(lon, laOk, b, mpp);
+          // 格网尺度的远景和大范围预览只做双三次插值。
+          const h = realElevation(lon, laOk);
+          hs[base+x] = tp === 0 ? Math.min(0,h) : Math.max(0,h);
         }
       }
       j.row++;

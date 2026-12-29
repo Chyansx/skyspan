@@ -280,42 +280,112 @@ export function oceanDepth(lon, lat) {
   return Math.min(0, base + elevationDetail(lon, lat, false, base));
 }
 
-// 每个频带只有旋转和等向缩放。把较粗的噪声递归加到坐标上会累积剪切，
-// 在百米视场形成条带。这里粗层只改变细层强度，所有波长均固定在球面上。
-function surfaceRelief(lon, lat, mpp, amplitude, ridge) {
+// 每级旋转 60°，相邻频带的格轴错开，六级后回到原坐标。波长固定在球面上。
+// 把频率、振幅和滤波权重留在本次窗口中，分帧与整幅绘制使用同一组频带。
+function reliefBands(mpp) {
+  const bands = [];
+  for (let length = 14300, gain = 1; length > Math.max(0.28, mpp * 2); length *= 0.416, gain *= 0.46) {
+    const t = Math.min(1, (length / mpp - 2) / 3);
+    bands.push({ length, f: EARTH_RADIUS / length, gain: gain * t*t*(3 - 2*t) });
+  }
+  return bands;
+}
+
+function reliefShape(lon, lat, base, land, shape = {}) {
+  const range = localRelief(lon,lat);
+  shape.weight = 1;
+  if (land) {
+    const mountain = Math.min(1, Math.max(0, (base-250)/2400));
+    const amp = Math.min(1, 0.78*Math.min(1, range/1800) + 0.34*mountain);
+    shape.amplitude = base > 0 ? 10 + 460*amp : 0;
+    shape.ridge = 0.35 + 0.53*amp;
+  } else {
+    const amp = Math.min(1, 0.35 + 0.45 * Math.min(1,-base/5000) + range/18000);
+    shape.amplitude = base < 0 ? 35 + 136*amp : 0;
+    shape.ridge = 0.2;
+  }
+  return shape;
+}
+
+// 可以在任意两个频带间拆分。下一层的强度由上一层山脊决定，随粗层结果一并保存。
+function surfaceRelief(lon, lat, bands, shape, start = 0, end = bands.length) {
+  if (start === end || !shape.amplitude) return 0;
   const c = Math.cos(lat * DEG);
   let x = c*Math.cos(lon * DEG), y = Math.sin(lat * DEG), z = c*Math.sin(lon * DEG);
-  let h = 0, weight = 1;
-  for (let length = 14300; length > Math.max(0.28, mpp * 2); length *= 0.416) {
-    const t = Math.min(1, (length/mpp - 2) / 3);
-    const f = EARTH_RADIUS / length;
-    const n = noise3(x*f+17.3, y*f+41.7, z*f+9.1) * 2 - 1;
-    const peak = 0.38 - Math.sqrt(n*n + 0.012);
-    h += (n + (peak - n)*ridge) * weight * amplitude * (t*t*(3-2*t));
-    weight = 1 + peak * 0.8;
-    // 正交变换，避免相邻频带沿同一格轴叠加。
+  let h = 0, weight = shape.weight;
+  for (let i = start - start%6; i < end; i++) {
+    if (i >= start) {
+      const {f, gain} = bands[i];
+      const n = noise3(x*f+17.3, y*f+41.7, z*f+9.1) * 2 - 1;
+      const peak = 0.38 - Math.sqrt(n*n + 0.012);
+      h += (n + (peak - n)*shape.ridge) * weight * gain;
+      weight = 1 + peak * 0.8;
+    }
     const u = (2*x - y + 2*z)/3;
     const v = (2*x + 2*y - z)/3;
     z = (-x + 2*y + 2*z)/3;
     x = u;
     y = v;
-    amplitude *= 0.46;
   }
-  return h;
+  shape.weight = weight;
+  return h * shape.amplitude;
 }
 
 export function landFineDetail(lon, lat, base, mpp) {
   if (base <= 0) return 0;
-  const relief = Math.min(1, localRelief(lon,lat)/1800);
-  const mountain = Math.min(1, Math.max(0, (base-250)/2400));
-  const amp = Math.min(1, 0.78*relief + 0.34*mountain);
-  return surfaceRelief(lon,lat,mpp, 10 + 460*amp, 0.35 + 0.53*amp);
+  return surfaceRelief(lon, lat, reliefBands(mpp), reliefShape(lon, lat, base, true));
 }
 
 export function seafloorDetail(lon, lat, base, mpp) {
   if (base >= 0) return 0;
-  const amp = Math.min(1, 0.35 + 0.45 * Math.min(1,-base/5000) + localRelief(lon,lat)/18000);
-  return surfaceRelief(lon,lat,mpp, 35 + 136*amp, 0.2);
+  return surfaceRelief(lon, lat, reliefBands(mpp), reliefShape(lon, lat, base, false));
+}
+
+// 绘图专用。低频格距取 0.1° 格网的二等分，世界坐标固定，移动窗口不改变取样点。
+// 每种地表只缓存两条格点行。海岸与冰缘分别取样，不会把湖岸的山坡插值到水面。
+export function createReliefSampler(latStep, firstLon) {
+  const mpp = latStep * 111320;
+  const bands = reliefBands(mpp);
+  const spacing = ELEV_DEG * 2 ** Math.floor(Math.log2(Math.min(1/16, 12*latStep / ELEV_DEG)));
+  const interpolate = spacing >= 4*latStep;
+  let split = interpolate ? 0 : bands.length;
+  while (split < bands.length && bands[split].length >= spacing*111320*18) split++;
+
+  function sample(lon, lat, type, shape) {
+    const land = type !== 0;
+    const base = land ? landElevation(lon,lat) : oceanDepth(lon,lat);
+    reliefShape(lon,lat,base,land,shape);
+    if (type === 3) shape.amplitude *= 0.28;
+    shape.height = base + surfaceRelief(lon,lat,bands,shape,0,split);
+    return shape;
+  }
+
+  const shape = {};
+  if (!interpolate) return (lon, lat, type) => sample(lon,lat,type,shape).height;
+
+  const rows = [];
+  const start = Math.floor(firstLon / spacing) - 1;
+  function row(type, y) {
+    const index = type*2 + (y & 1);
+    if (rows[index]?.y !== y) rows[index] = { y, points: [] };
+    return rows[index].points;
+  }
+  function point(row, x, y, type) {
+    return row[x-start] ??= sample(x*spacing, Math.max(-90,Math.min(90,y*spacing)), type, {});
+  }
+  return (lon, lat, type) => {
+    const fx = lon / spacing, fy = lat / spacing;
+    const x = Math.floor(fx), y = Math.floor(fy), u = fx-x, v = fy-y;
+    const bottom = row(type, y), top = row(type, y+1);
+    const a = point(bottom,x,y,type), b = point(bottom,x+1,y,type);
+    const c = point(top,x,y+1,type), d = point(top,x+1,y+1,type);
+    const wa = (1-u)*(1-v), wb = u*(1-v), wc = (1-u)*v, wd = u*v;
+    shape.amplitude = a.amplitude*wa + b.amplitude*wb + c.amplitude*wc + d.amplitude*wd;
+    shape.ridge = a.ridge*wa + b.ridge*wb + c.ridge*wc + d.ridge*wd;
+    shape.weight = a.weight*wa + b.weight*wb + c.weight*wc + d.weight*wd;
+    const height = a.height*wa + b.height*wb + c.height*wc + d.height*wd;
+    return height + surfaceRelief(lon,lat,bands,shape,split);
+  };
 }
 
 /**
