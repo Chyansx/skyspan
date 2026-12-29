@@ -134,7 +134,7 @@ console.log(earth, moon)
 
 ## Performance
 
-The measured site totals 13.38 MiB, or 9.02 MiB with each file gzipped separately. The portable HTML is 15.58 MiB. These figures include the elevation grid and worker code. Actual traffic depends on server compression and caching. Startup generates textures locally and can take longer on low-power GPUs or software rendering. See [measurement methods](./docs/verification.md).
+The measured site totals 13.34 MiB, or 9.02 MiB with each file gzipped separately. The portable HTML is 15.54 MiB. These figures include the elevation grid and worker code. Actual traffic depends on server compression and caching. Startup generates textures locally and can take longer on low-power GPUs or software rendering. See [measurement methods](./docs/verification.md).
 
 ## Security and Privacy
 
