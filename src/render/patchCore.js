@@ -2,11 +2,12 @@
 // 主线程分帧回退（stepPatchJob，budgetMs=7）与 Worker 分段计算共用同一份代码，
 // 保证两路输出逐像素一致。
 import { getLandPolygons, getIcePolygons, getLakePolygons } from '../data/coastlines.js';
-import { elevationColorLUT, realElevation, createReliefSampler } from '../core/terrain.js';
+import { elevationColorLUT, realElevation, createReliefSampler, noise3 } from '../core/terrain.js';
 import { ELEV_DEG } from '../data/elevation.js';
 import { rasterTypes } from './raster.js';
 import { DEG, EARTH_RADIUS } from '../data/constants.js';
 import { createWaterLight, createShore } from './water.js';
+import { dryRegions } from './weather.js';
 
 export const PATCH_MAX_PX = 1800000;
 
@@ -19,6 +20,41 @@ const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
 function smooth(a, b, v) {
   const t = clamp01((v-a)/(b-a));
   return t*t*(3-2*t);
+}
+
+// 干湿分布的最短变化尺度是几度。近景按不超过 0.08° 的间隔插值，
+// 让同一片沙漠或湿润低地在整球与地表保持相近的色相。
+function climateRow(row, lon, lat, step) {
+  const stride = Math.max(1, Math.min(64, Math.floor(0.08/step)));
+  const belt = Math.exp(-(((Math.abs(lat)-25)/12)**2));
+  const at = x => dryRegions(((lon+(x+0.5-row.length/2)*step+540)%360)-180, lat, belt);
+  let a = at(0);
+  for (let i = 0; i < row.length; i += stride) {
+    const b = at(i+stride);
+    for (let k = 0; k < stride && i+k < row.length; k++) row[i+k] = a+(b-a)*k/stride;
+    a = b;
+  }
+}
+
+// 格网可能低于海平面，冰盖没有实测表面高度。只给近景加风吹雪的明暗，
+// 冰架和冰盖共用球面取样，与测点、地形坡度、原始高程互相独立。
+function snowDrift(mpp) {
+  const scales = [];
+  for (let l = 560; l > Math.max(0.25, 2*mpp); l *= 0.21) {
+    const px = l/mpp;
+    const amp = smooth(2,6,px)*(1-smooth(90,330,px));
+    if (amp > 0) scales.push({ f:1/l, amp });
+  }
+  return (x,y,z) => {
+    let drift = 0, bend = 0;
+    for (let i = 0; i < scales.length; i++) {
+      const {f,amp} = scales[i];
+      const a = noise3((x+0.48*y)*f*0.62, (0.62*x-y+0.75*z)*f*1.4 + bend, z*f*0.5)-0.5;
+      drift += amp*(a + 0.35*(Math.abs(a)-0.16));
+      bend = a*0.98;
+    }
+    return drift;
+  };
 }
 
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -55,14 +91,17 @@ export function createPatchJob({ lon, lat, zoom, pxPerRad, w, h, q, ice = true }
   const water = types.includes(0) || types.includes(2);
   const shore = water && createShore(types, pw, ph);
   const light = water && createWaterLight(latStep*111320);
-  const columns = water && new Float64Array(2*pw);
-  if (water) for (let x = 0; x < pw; x++) {
+  const climate = types.includes(1) && new Float32Array(pw);
+  const drift = (types.includes(3) || types.includes(4)) && snowDrift(latStep*111320);
+  const columns = (water || drift) && new Float64Array(2*pw);
+  if (columns) for (let x = 0; x < pw; x++) {
     const a = (lon + (x + 0.5 - pw/2)*w/(pw*s))*DEG;
     columns[2*x] = Math.cos(a);
     columns[2*x+1] = Math.sin(a);
   }
   return {
-    lon, lat, zoom, pxPerRad, w, h, q, near, pw, ph, types, hs, relief, shore, light, columns, closeWater,
+    lon, lat, zoom, pxPerRad, w, h, q, pw, ph, types, hs,
+    relief, shore, light, columns, closeWater, climate, drift,
     img: { data: new Uint8ClampedArray(pw * ph * 4), width: pw, height: ph },
     phase: 0, row: 0, t0
   };
@@ -118,7 +157,8 @@ export function stepPatchJob(j, budgetMs = 7) {
       const rowMpp = lonStep * 111320 * Math.max(0.02, cosLat);
       const distance = j.shore && j.shore(y, cosLat, -1);
       const radius = EARTH_RADIUS * cosLat, north = EARTH_RADIUS * Math.sin(lat*DEG);
-      const exaggeration = 1.45 + 3.25 * Math.min(1, latMpp / 1600);
+      if (j.climate) climateRow(j.climate, camLon, lat, lonStep);
+      const exaggeration = 1.87 + 2.5 * Math.min(1, latMpp / 1600);
       const polar = Math.max(0, Math.min(1, (Math.abs(lat) - 66) / 12));
       const absLat = Math.abs(lat);
       // 雪线：低纬约 5500 m，随纬度升高按 110 m/° 下降（46° 约 3200 m、60° 约 1700 m）
@@ -129,10 +169,12 @@ export function stepPatchJob(j, budgetMs = 7) {
         const tp = types[base + x];
         let cr, cg, cb; let shade = 1;
         const h = hs[base + x];
-        const xm = x > 0 ? x - 1 : 0, xp = x < pw - 1 ? x + 1 : pw - 1;
-        const ym = y > 0 ? y - 1 : 0, yp = y < ph - 1 ? y + 1 : ph - 1;
-        const xl = hs[base + xm], xr = hs[base + xp];
-        const yu = hs[ym * pw + x], yd = hs[yp * pw + x];
+        // 地表分类不同的相邻点可能是湖面或冰架，不能用它们的占位高度求坡度。
+        const k = base+x;
+        const xl = x > 0 && types[k-1] === tp ? hs[k-1] : h;
+        const xr = x+1 < pw && types[k+1] === tp ? hs[k+1] : h;
+        const yu = y > 0 && types[k-pw] === tp ? hs[k-pw] : h;
+        const yd = y+1 < ph && types[k+pw] === tp ? hs[k+pw] : h;
         // 坡度（无量纲，m/m，x 向东、y 向南）
         const gx = (xr - xl) / (2 * rowMpp);
         const gy = (yd - yu) / (2 * latMpp);
@@ -151,69 +193,51 @@ export function stepPatchJob(j, budgetMs = 7) {
           cr += glow*0.94 + edge*30 + closeWater*6;
           cg += glow + edge*55 + closeWater*18;
           cb += glow*0.95 + edge*38 + closeWater*20;
-        } else if (tp === 3 || tp === 4) {
-          const curv = (xl + xr + yu + yd - 4 * h) / (4 * rowMpp);
-          const sun = clamp01(0.5 + (gx + gy) * 1.8 + curv * 0.95);
-          const sr = 158 + 97 * sun, sg = 180 + 74 * sun, sb = 214 + 38 * sun;
-          if (tp === 4) {
-            // 浮冰架：偏蓝灰的平坦冰面，陡坎处透出淡蓝冰裂隙
-            shade = 1 + Math.max(-0.2, Math.min(0.22, (gx + gy) * 0.34)) + Math.max(-0.08, Math.min(0.07, curv * 0.3));
-            shade = Math.max(0.74, Math.min(1.2, shade));
-            const crev = smooth(0.25, 1.1, slope) * 0.45;
-            cr = 212 + (150 - 212) * crev; cg = 232 + (196 - 232) * crev; cb = 244 + (229 - 244) * crev;
-          } else {
-            // 冰川/冰盖：按真实高程与坡度决定冰雪覆盖——高纬冰盖与极高海拔为冰雪，
-            // 冰川末端、冰缘与陡崖露出裸岩；冰雪面按坡度做强烈明暗（受光暖白、背阴冷蓝）
-            const lc = landLut[h <= 0 ? 0 : h >= 6400 ? 6400 : h | 0];
-            let lr = (lc >> 16) & 255, lg = (lc >> 8) & 255, lb = lc & 255;
-            const rock = smooth(0.58, 1.6, slope) * 0.58;
-            if (rock > 0.01) {
-              lr += (Math.min(206, 116 + h * 0.016) - lr) * rock;
-              lg += (Math.min(196, 108 + h * 0.014) - lg) * rock;
-              lb += (Math.min(186, 98 + h * 0.012) - lb) * rock;
-            }
-            const cover = Math.max(smooth(60, 68, absLat), smooth(1800, 3600, h)) * (1 - 0.5 * smooth(1.0, 2.2, slope));
-            const crev = smooth(0.55, 1.5, slope) * 0.35;
-            const ir = sr + (150 - sr) * crev, ig = sg + (196 - sg) * crev, ib = sb + (229 - sb) * crev;
-            cr = lr + (ir - lr) * cover; cg = lg + (ig - lg) * cover; cb = lb + (ib - lb) * cover;
-            shade = 1 + Math.max(-0.34, Math.min(0.36, (gx + gy) * 0.85)) + Math.max(-0.1, Math.min(0.09, curv * 0.6));
-            shade = Math.max(0.62, Math.min(1.3, shade));
-          }
-        } else if (tp === 1) {
+        } else {
+          // 地形图按西北向照明。长波坡面和局部曲率分开，阴坡保留冷色天空光。
+          const ice = tp === 3 || tp === 4;
           const lc = landLut[h <= 0 ? 0 : h >= 6400 ? 6400 : h | 0];
           cr = (lc >> 16) & 255; cg = (lc >> 8) & 255; cb = lc & 255;
-          // 西北向照明 + 沟谷环境遮蔽（凹处压暗、山脊提亮）
-          // 图像 y 轴向南。东、南两侧抬高时，受光坡面朝向西北。
-          const illum = (gx * 0.8 + gy * 0.6) * exaggeration;
-          const curv = (xl + xr + yu + yd - 4 * h) / (4 * rowMpp);
-          // 用归一化法向压缩陡坡高光。凹点的平均邻高更大，应压暗。
-          shade = 1 + illum / Math.sqrt(1 + 5 * illum * illum)
-            - Math.max(-0.09, Math.min(0.13, curv * 0.78));
-          // 裸岩：很陡的坡面（约 30° 以上）植被难以附着，向岩灰色轻微过渡
-          const rock = smooth(0.58, 1.6, slope) * 0.58;
-          if (rock > 0.01) {
-            const rr = Math.min(206, 116 + h * 0.016);
-            const rg = Math.min(196, 108 + h * 0.014);
-            const rb = Math.min(186, 98 + h * 0.012);
-            cr += (rr - cr) * rock; cg += (rg - cg) * rock; cb += (rb - cb) * rock;
+          if (!ice) {
+            const dry = j.climate[x];
+            const high = clamp01((h-650)/3300);
+            const weight = (0.35 + 0.23*dry) * (1 - 0.76*high);
+            cr += (50 + dry*166 + high*48 - cr) * weight;
+            cg += (77 + dry*95 + high*32 - cg) * weight;
+            cb += (48 + dry*67 + high*37 - cb) * weight;
           }
-          // 雪线：只覆盖雪线以上的山脊与平缓面；阴坡（冬半球偏北坡）雪线更低，阳坡更高
-          const aspect = Math.max(-1, Math.min(1, -gy * 3.2)) * (lat >= 0 ? -1 : 1);
-          const snowH = snowline + aspect * 420;
-          if (h > snowH - 180) {
-            // 宽过渡带（约 900 m）+ 坡度抑制，避免细部起伏把雪线撕成锯齿状噪点
-            const snow = smooth(snowH - 180, snowH + 720, h) * (1 - 0.72 * smooth(0.95, 2.2, slope));
-            if (snow > 0.01) {
-              // 积雪自身的光照响应：受光暖白、背阴冷蓝（雪面高反照率，明暗对比强于裸地）
-              const sun = clamp01(0.5 + (gx + gy) * 1.9 + curv * 0.95);
-              const sr = 158 + 97 * sun, sg = 180 + 74 * sun, sb = 214 + 38 * sun;
-              const sw = snow * 0.94;
-              cr += (sr - cr) * sw; cg += (sg - cg) * sw; cb += (sb - cb) * sw;
-            }
+          const rock = smooth(0.45,1.45,slope)*0.6;
+          if (rock > 0) {
+            cr += (Math.min(194,110 + h*0.015) - cr)*rock;
+            cg += (Math.min(187,107 + h*0.013) - cg)*rock;
+            cb += (Math.min(178,101 + h*0.011) - cb)*rock;
           }
-          if (polar > 0) {
-            const w = polar * 0.88;
-            cr += (238 - cr) * w; cg += (243 - cg) * w; cb += (250 - cb) * w;
+          const curv = ((xl+xr-2*h)/rowMpp + (yu+yd-2*h)/latMpp)*0.25;
+          const illum = (gx*0.8 + gy*0.6) * (exaggeration + 2.4/(1+38*slope));
+          const light = illum / Math.sqrt(1+4.8*illum*illum) - Math.max(-0.08,Math.min(0.12,curv*0.9));
+          cr *= 1 + light*1.1;
+          cg *= 1 + light;
+          cb *= 1 + light*0.76;
+
+          // 坡向影响雪线。冰川末端与陡崖透出岩色，平缓积雪的亮部保留微小起伏。
+          let cover;
+          if (tp === 4) cover = 1;
+          else if (tp === 3) {
+            cover = Math.max(smooth(60,68,absLat), smooth(1800,3600,h)) * (1-0.5*smooth(1,2.2,slope));
+          } else {
+            const aspect = Math.max(-1,Math.min(1,gy*3.2)) * (lat >= 0 ? 1 : -1);
+            const snowH = snowline + aspect*420;
+            cover = smooth(snowH-180,snowH+720,h) * (1-0.72*smooth(0.95,2.2,slope));
+            cover = Math.max(cover,polar*0.88);
+          }
+          if (cover > 0) {
+            const drift = ice ? j.drift(radius*j.columns[2*x], north, radius*j.columns[2*x+1]) : 0;
+            const sun = clamp01(0.50 + light*0.92 + drift*0.30);
+            const crev = smooth(0.55,1.5,slope);
+            const iceBlue = tp === 4 ? 1 : 0;
+            cr += (111 + 152*sun - 28*crev - 12*iceBlue - cr)*cover;
+            cg += (142 + 119*sun - 19*crev - 5*iceBlue - cg)*cover;
+            cb += (184 + 84*sun - 9*crev - cb)*cover;
           }
         }
         d[i] = tone(cr * shade);

@@ -1189,9 +1189,9 @@ export class App {
     } else if (!this.hoverOnCanvas) return clear();
     const sample = pin || this.sampleSurface(x, y);
     if (!sample) return clear();
-    const { lon, lat, elevation, lake, land } = sample;
+    const { lon, lat, elevation, lake, land, ice } = sample;
     const coords = fmtCoordinates(lon, lat, this.surfaceMetresPerPixel());
-    const text = `${elevationLabel(elevation, lake, land)} · ${coords}`;
+    const text = `${elevationLabel(elevation, lake, land, ice)} · ${coords}`;
     this.probe = { ...sample, pinned: !!pin };
     this.ui.setProbe({ text, x, y, pinned: !!pin });
   }

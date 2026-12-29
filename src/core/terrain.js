@@ -2,7 +2,7 @@
 // + 双三次 Catmull-Rom 插值 + 局部起伏驱动的分形细节噪声
 // 陆地/湖泊/冰川类型由 Natural Earth 1:10m 多边形 evenodd 精确判定（1° 网格索引）
 // 说明：0.1° 格网（约 11 km 格距，5 m 量化）；测点海拔/水深主值来自真实高程数据。
-import { getLandPolygons, getLakePolygons } from '../data/coastlines.js';
+import { getLandPolygons, getLakePolygons, getIcePolygons } from '../data/coastlines.js';
 import { bboxOf, pointInRing } from './polygon.js';
 import { DEG, EARTH_RADIUS } from '../data/constants.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG } from '../data/elevation.js';
@@ -159,7 +159,11 @@ function findPolygon(cells, lon, lat) {
 
 function surface(lon, lat) {
   if (!(lat >= -90 && lat <= 90)) return SEA;
-  _geoIdx ??= { land:buildCellIndex(getLandPolygons(),1), lakes:buildCellIndex(getLakePolygons(),2) };
+  _geoIdx ??= {
+    land: buildCellIndex(getLandPolygons(),1),
+    lakes: buildCellIndex(getLakePolygons(),2),
+    ice: buildCellIndex(getIcePolygons(),3)
+  };
   const x = ((lon + 540) % 360) - 180;
   return findPolygon(_geoIdx.lakes,x,lat) ?? findPolygon(_geoIdx.land,x,lat) ?? SEA;
 }
@@ -399,20 +403,22 @@ export function elevationAt(lon, lat) {
   const hit = surface(lon, lat);
   if (hit.type === 2) return { elevation: lakeLevel(hit), land: false, lake: true };
   const h = realElevation(lon, lat);
+  // 冰区格网可为负值。保留原始正负号，避免把冰下格网解释为冰面海拔。
+  if (findPolygon(_geoIdx.ice, lon, lat)) return { elevation: h, land: hit.type === 1, ice: true };
   if (hit.type === 0) return { elevation: Math.min(0, h), land: false };
   return { elevation: h, land: true };
 }
 
 // 分层设色色标（海拔 m → rgb）
 const LAND_STOPS = [
-  [0,     [86, 126, 113]],
-  [250,   [114, 149, 119]],
-  [800,   [166, 174, 126]],
-  [1500,  [196, 172, 131]],
-  [2500,  [182, 143, 111]],
-  [3800,  [151, 124, 107]],
-  [5000,  [180, 161, 143]],
-  [6200,  [227, 231, 238]]
+  [0,     [75, 111, 100]],
+  [250,   [98, 131, 103]],
+  [800,   [143, 157, 116]],
+  [1500,  [174, 156, 121]],
+  [2500,  [169, 141, 113]],
+  [3800,  [143, 123, 109]],
+  [5000,  [166, 153, 142]],
+  [6200,  [208, 214, 221]]
 ];
 
 function gradient(stops, v) {
@@ -461,7 +467,8 @@ export function elevationColorLUT() {
   return _lut;
 }
 
-export function elevationLabel(h, lake = false, land = h >= 0) {
+export function elevationLabel(h, lake = false, land = h >= 0, ice = false) {
+  if (ice) return `冰区格网高程约 ${Math.round(h)} m`;
   if (lake && h == null) return '湖面高程未收录';
   const label = lake ? '湖面海拔' : land ? '海拔' : '水深';
   const value = lake || land ? h : -h;

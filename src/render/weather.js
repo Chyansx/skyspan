@@ -4,7 +4,7 @@ import { mulberry32 } from '../core/astro.js';
 const clamp = v => Math.min(1, Math.max(0, v));
 const smooth = t => t * t * (3 - 2 * t);
 
-export function noiseField(seed) {
+function noiseField(seed) {
   const random = mulberry32(seed);
   const values = Float32Array.from({ length: 256 * 256 }, () => random() * 2 - 1);
   return (x, y, period) => {
@@ -16,6 +16,30 @@ export function noiseField(seed) {
     const n1 = values[next + a] * (1 - u) + values[next + b] * u;
     return n0 + (n1 - n0) * v;
   };
+}
+
+// 合成气候带，仅作为颜色近似，不参与陆海、海拔或地名的计算。
+let climate;
+export function dryRegions(lon, lat, belt) {
+  climate ??= noiseField(1502);
+  const u = (lon + 180) / 360, v = lat / 360;
+  const moisture = climate(u*32, v*36, 32) + 0.42*climate(u*128, v*150, 128);
+  const x = lon + 2.4*moisture, y = lat + 1.55*moisture;
+  // 用有渐变边缘的旱区接合副热带，再加入中亚及北美内陆的温带草原。
+  const oval = (cx, cy, rx, ry) => Math.max(0, Math.min(1,
+    (1 - ((x - cx)/rx)**2 - ((y - cy)/ry)**2) * 1.68));
+  let arid = 0;
+  if (x > -28 && x < 90) {
+    arid = y > 0
+      ? Math.max(oval(12, 23, 40, 16), oval(48, 24, 29, 19), 0.9*oval(66, 32, 20, 13))
+      : oval(17,-24,16,14) * 0.89;
+  } else if (x > 90) arid = oval(133, -25, 24, 15);
+  else if (y > 0) arid = 0.84*oval(-111, 32, 15, 16);
+  else arid = oval(-71,-23,5,22);
+  const steppe = Math.max(oval(89, 41, 41, 13), oval(57, 45, 28, 13)*0.55,
+    oval(-107, 42, 15, 15)*0.51, oval(-68, -46, 9, 16)*0.68);
+  const dryness = 0.105 + belt*0.12 + arid*(0.42 + belt*0.54) + steppe*0.78;
+  return Math.max(0, Math.min(1, dryness + 0.13*moisture));
 }
 
 export async function buildSkyFields(yieldFrame) {

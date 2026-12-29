@@ -179,7 +179,7 @@ export function shell(helpRows) {
         <div class="hp-grid">${helpRows.map(([k,d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('')}</div>
         <h3 class="section-title">关于 SkySpan</h3>
         <p class="hint">SkySpan 用真实星历和地理数据检验 AI 编码能力。点「全景」再持续放大，可从约 130 AU 一直靠近地球表面。星空、天体和地图都由代码绘制。</p>
-        <p class="hint">高程格网南北间隔约 11 公里。更细的起伏、云层和灯光由程序模拟。请勿用于观测规划、科研或测绘。</p>
+        <p class="hint">高程格网南北间隔约 11 公里，冰区格网可能低于冰面。细部起伏、水纹、云层和灯光由程序模拟。请勿用于观测规划、科研或测绘。</p>
       </div>
     </section>
 

@@ -228,6 +228,15 @@ test('水面反光随球面移动，日界线两侧相接，岸色分帧计算�
 
 test('格陵兰冰盖图层可独立关闭，关闭后保留地形设色', () => {
   setElevGrid(decodeElevBytes(readFileSync(new URL('../../public/data/elevation.bin',import.meta.url))));
+  const sample = elevationAt(-40,71);
+  assert.ok(sample.ice && sample.land && sample.elevation < 0);
+  assert.equal(sample.elevation, realElevation(-40,71));
+  assert.equal(elevationLabel(sample.elevation, sample.lake, sample.land, sample.ice), '冰区格网高程约 -25 m');
+  const close = createPatchJob({lon:-40,lat:71,zoom:220000,pxPerRad:2e7,w:160,h:118,q:1});
+  stepPatchJob(close,Infinity);
+  assert.ok(close.types.every(t=>t===3));
+  assert.ok(new Set(close.img.data.filter((_,i) => i%4===1)).size > 12);
+  assert.deepEqual(elevationAt(-40,71),sample);
   const greenland = { lon: -29, lat: 73, zoom: 12, pxPerRad: 1200, w: 160, h: 90, q: 1 };
   const ice = createPatchJob(greenland);
   const bare = createPatchJob({ ...greenland, ice: false });
