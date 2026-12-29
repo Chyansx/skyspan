@@ -35,7 +35,7 @@ float reliefFbm(vec3 p, float freq, int oct, float pixel, out vec3 gradient) {
   float value = 0., amplitude = 0.5;
   gradient = vec3(0.);
   for (int i=0; i<5; ++i) {
-    if (i>=oct) break;
+    if (i>=oct || freq*pixel>=.59) break;
     float weight = amplitude*(1.-smoothstep(0.16,0.59,freq*pixel));
     vec3 g;
     value += weight*snoise(p*freq,g);
@@ -431,113 +431,7 @@ export const SMALL_WORLDS = /* glsl */`
   #elif BODY_TYPE == 8
     col = cometRock(vPosL,n,litNormal);
   #elif BODY_TYPE == 9
-    // 冰壳卫星。用球面上的扭曲等值线产生多代交叠断裂，不依赖经纬图的极点。
-    bool europa = uId == ID_EUROPA;
-    bool enceladus = uId == ID_ENCELADUS;
-    bool triton = uId == ID_TRITON;
-    vec3 field = p + vec3(uSeed*0.17, 0.38, 7.8);
-    float pixel = pixelSpan(p);
-    vec3 plate, crystals, grain;
-    float large = reliefFbm(field,3.9,5,pixel,plate);
-    float frost = reliefFbm(field+large/54.,54.,4,pixel,crystals);
-    float bands = reliefFbm(field,13.,4,pixel,grain);
-    float d = snoise(field*1.6 + 0.10*large + 0.018*bands);
-    float e = snoise(field*2.9 + vec3(2.9,0.2,5.4) + 0.082*large);
-    float f = snoise(p*6.8 + 1.6 + bands*0.02);
-    // 在取绝对值之前估计裂缝的屏幕宽度，以免跨过零点时变成断线。
-    vec3 faults = vec3(d,e*1.36,f*2.9);
-    vec3 width = max(vec3(0.004),fwidth(faults));
-    vec3 edges = 1.-smoothstep(vec3(0.006),0.018+0.66*width,abs(faults));
-    edges *= 0.032/(0.032+0.34*width);
-    float line = max(edges.x,max(edges.y,edges.z));
-    float cracks = min(abs(faults.x),min(abs(faults.y),abs(faults.z)));
-    float aa = min(pixel*5.,0.06);
-    float stain = 1. - smoothstep(0.012,0.102,cracks);
-    float rime = 1. - smoothstep(0.,0.016+aa*0.5,abs(cracks-0.028));
-    vec4 pits = impactAt(vUv);
-    float pock = europa ? 0.04 : enceladus ? 0.19 : triton ? 0.12 : 0.65;
-    vec3 relief = 0.0032*plate + 0.00175*grain + 0.00033*crystals;
-    if (europa) {
-      vec3 ice = mix(vec3(0.73,0.56,0.39),vec3(0.95,0.90,0.77),clamp(0.54+large+bands*0.39,0.,1.));
-      float mineral = smoothstep(0.05,0.73,0.76*large + bands*0.67 + 0.11*frost);
-      ice = mix(ice,vec3(0.56,0.315,0.202),min(1.,0.78*mineral + 0.38*stain));
-      col = mix(ice,vec3(0.31,0.178,0.135),0.64*line);
-    } else if (triton) {
-      float cap = 1.-smoothstep(-0.45,-0.12,p.y+large*0.28+0.16*bands);
-      col = mix(vec3(0.61,0.58,0.53),vec3(0.92,0.86,0.81),cap);
-      col += vec3(0.38,0.24,0.18)*large - 0.085*stain;
-    } else if (uId == ID_DIONE) {
-      // 土卫四：冰崖的亮面沿裂隙延伸，背向运动的一侧有多条长弧。
-      float slope = smoothstep(-0.41,0.6, -p.z + large*0.36);
-      vec3 axis = normalize(vec3(-0.3,0.93,0.45));
-      float plane = dot(p,axis) + 0.46 + 0.19*d + 0.036*bands;
-      float arc = abs(plane);
-      float ribbon = 1.-smoothstep(0.004,0.019+aa*0.31,abs(arc-0.025));
-      float cliffs = min(1.,ribbon+0.28*stain+0.80*line)*slope;
-      col = mix(vec3(0.79,0.78,0.74),vec3(0.45,0.43,0.42),slope*0.8+0.37*large);
-      col = mix(col,vec3(0.96,0.96,0.93),cliffs);
-      relief -= 0.0016*slope*axis*sign(plane)*sign(arc-0.025)*stepSlope(0.004,0.019+aa*0.31,abs(arc-0.025));
-      pock = 0.94;
-    } else if (uId == ID_MIRANDA) {
-      // 天卫五：暗色旧地形穿插方向各异的卵形冕区，内部带有一层层槽沟。
-      vec2 q = vec2(0.85*p.x-0.52*p.z,0.52*p.x+0.85*p.z);
-      float coronaA = length(vec2(q.x*1.65,p.y + 0.06)) + 1.8*max(0.,-q.y);
-      float coronaB = abs(q.y)*0.89 + abs(p.y+q.y*0.42+0.33)*0.83 + max(0.,-q.x);
-      float coronaC = length(q*vec2(1.,1.57)+vec2(0.22,0.14)) + 1.6*max(0.,p.y);
-      float shell = min(min(coronaA,coronaB),coronaC);
-      float zone = shell + 0.038*large + 0.011*bands;
-      float crust = 1.-smoothstep(0.51,0.58,zone);
-      float terrace = smoothstep(0.32,0.55,zone) * (1.-smoothstep(0.60,0.72,zone));
-      float wave = 92.*zone + 0.83*bands;
-      float fade = 1.-smoothstep(0.013,0.042,fwidth(shell));
-      float folds = sin(wave)*fade;
-      col = mix(vec3(0.49,0.48,0.455),vec3(0.72,0.69,0.63),crust);
-      col += 0.19*large + 0.14*terrace*folds - 0.10*line;
-      // 每个冕区沿自己的等值线法向隆起。q 是本体绕极轴旋转后的平面坐标。
-      vec3 qx = vec3(0.85,0.,-0.52), qy = vec3(0.52,0.,0.85);
-      vec3 pole = vec3(0.,1.,0.);
-      vec3 radial;
-      if (shell == coronaA) {
-        radial = (1.65*1.65*q.x*qx + (p.y+0.06)*pole)/max(coronaA,0.1) - 1.8*step(q.y,0.)*qy;
-      } else if (shell == coronaB) {
-        radial = 0.89*sign(q.y)*qy - step(q.x,0.)*qx + 0.83*sign(p.y+q.y*0.42+0.33)*(pole+0.42*qy);
-      } else {
-        radial = ((q.x+0.22)*qx + 1.57*(q.y*1.57+0.14)*qy)/max(coronaC,0.1) + 1.6*step(0.,p.y)*pole;
-      }
-      relief += radial * (0.26*terrace*fade*cos(wave) - 0.006*stepSlope(0.51,0.58,zone));
-      pock = 1.18 - 0.86*crust;
-    } else if (uId == ID_ARIEL || uId == ID_TITANIA) {
-      // 天卫一的分支峡谷与天卫三较长的裂谷，沟底较平坦，老地层保留撞击坑。
-      bool ariel = uId == ID_ARIEL;
-      vec3 beltAxis = normalize(vec3(0.28,-0.95,0.37));
-      vec3 faultAxis = normalize(vec3(-0.71,0.18,0.85));
-      vec3 branchAxis = normalize(vec3(0.56,0.69,-0.45));
-      float belt = dot(p,beltAxis)+0.19*d+0.043*large+0.016*bands;
-      float fault = dot(p,faultAxis)+0.43+0.09*e+0.025*bands;
-      float branch = dot(p,branchAxis) + 0.22 + 0.18*d + 0.025*e;
-      float distanceToFloor = ariel ? min(abs(belt),min(abs(branch),abs(fault))*1.33) : abs(fault);
-      vec3 side = abs(branch) < abs(fault) && ariel ? sign(branch)*branchAxis : sign(fault)*faultAxis;
-      if (ariel) side = abs(belt) <= distanceToFloor ? sign(belt)*beltAxis : 1.33*side;
-      float erosion = smoothstep(-0.14,0.59,(ariel ? 0.32 + 0.37*p.x : p.z+0.32*p.y) + large*0.51 + 0.18*e);
-      float canyon = (1.-smoothstep(0.006,0.029,distanceToFloor))*erosion;
-      float edge = (1.-smoothstep(0.,0.017,abs(distanceToFloor-0.030)))*erosion;
-      col = ariel ? vec3(0.617,0.613,0.59) : vec3(0.703,0.65,0.605);
-      col += 0.143*large + 0.10*edge - 0.076*canyon - 0.032*stain;
-      relief += 0.003*erosion*stepSlope(0.006,0.029,distanceToFloor)*side;
-      pock = (ariel ? 0.78 : 1.26)*(1.-0.83*canyon);
-    } else {
-      vec3 white = enceladus ? vec3(0.94,0.965,0.98) : vec3(0.72,0.67,0.59);
-      vec3 dark = enceladus ? vec3(0.67,0.80,0.86) : vec3(0.29,0.24,0.21);
-      float province = smoothstep(-0.18,0.28,large + 0.63*bands + 0.043*e);
-      col = mix(white,dark,0.69*province + 0.12*stain + 0.21*line);
-      if (enceladus) {
-        float stripes = smoothstep(0.72,1.,sin(98.*p.x + 11.*p.z + 1.25*bands)) * smoothstep(0.86,0.99,-p.y);
-        col -= stripes * vec3(0.38,0.22,0.13);
-      }
-    }
-    vec3 bumps = impactSlope(n,pits.gb)*pock;
-    litNormal = normalize(n - worldSlope(n,relief) + bumps);
-    col += 0.10*frost + 0.10*bands + 0.060*rime + (pits.r - 0.5)*pock*0.73;
+    col = icyMoon(p,n,pixelSpan(p),litNormal);
   #elif BODY_TYPE == 10
     // 木卫一：硫磺与二氧化硫的浅色沉积、红色喷发晕和玄武岩质火山口。
     float pixel = pixelSpan(p);

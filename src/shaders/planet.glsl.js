@@ -4,6 +4,7 @@ import { HEIGHT_FIELD, MEASURED_ROCKS, CRATER_DETAIL } from './relief.glsl.js';
 import { CLOUD_DECKS } from './cloudDecks.glsl.js';
 import { BUMP, COMET_CRUST, IMPACT_SHAPES, ROCKY_WORLDS, SMALL_WORLDS } from './worlds.glsl.js';
 
+import { ICE_FIELDS } from './ice.glsl.js';
 import { BODY_UIDS } from '../data/figures.js';
 
 const SURFACE_IDS = /* glsl */`
@@ -108,6 +109,7 @@ ${CRATER_DETAIL}
 ${MEASURED_ROCKS}
 ${ROCKY_WORLDS}
 ${COMET_CRUST}
+${ICE_FIELDS}
 #ifdef AXIAL_UV
 uniform sampler2D uShadowDepth;
 uniform float uCast;
