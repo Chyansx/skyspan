@@ -17,12 +17,13 @@ import {
   BELT_VERT, BELT_FRAG
 } from '../shaders/planet.glsl.js';
 import { buildEarthTextures } from './earthTexture.js';
-import { BASINS, FIGURES } from '../data/figures.js';
+import { BASINS, FIGURES, GIANT_AXES } from '../data/figures.js';
 import { bodyGeometry } from './figures.js';
 import { ringUniforms } from './rings.js';
 import { sampleLunarOrbit } from './lunarOrbit.js';
 import { buildImpactTexture } from './impacts.js';
 import { buildSkyTextures } from './skyTextures.js';
+import { HAZE_FRAG } from '../shaders/cloudDecks.glsl.js';
 import { EARTH_FRAG, CLOUD_FRAG, ATMOSPHERE_FRAG } from '../shaders/earth.glsl.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -60,16 +61,17 @@ const BODY_UIDS = {
   tethys: 18, umbriel: 19, ceres: 20, dione: 21, miranda: 22, ariel: 23, titania: 24
 };
 
-function atmoOf(body) {
-  if (body.id === 'earth') return new THREE.Color(0.28, 0.52, 1.0).multiplyScalar(0.75);
-  if (body.id === 'venus') return new THREE.Color(0.95, 0.78, 0.45).multiplyScalar(0.35);
-  if (body.id === 'mars') return new THREE.Color(0.85, 0.42, 0.25).multiplyScalar(0.16);
-  if (['jupiter', 'saturn'].includes(body.id)) return new THREE.Color(body.color).multiplyScalar(0.22);
-  if (['uranus', 'neptune'].includes(body.id)) return new THREE.Color(body.color).multiplyScalar(0.3);
-  if (body.id === 'titan') return new THREE.Color(0.47, 0.43, 0.38);
-  if (body.id === 'pluto') return new THREE.Color(0.11, 0.18, 0.24);
-  return new THREE.Color(0, 0, 0);
-}
+// 可见霾层的渲染外界和散射色。高度为相对平均半径的视觉近似，外缘逐渐透明。
+const HAZES = {
+  venus:   [.044, .981,.816,.565],
+  mars:    [.036, .721,.405,.246],
+  jupiter: [.014, .703,.766,.84],
+  saturn:  [.028, .85,.746,.571],
+  uranus:  [.028, .501,.743,.811],
+  neptune: [.026, .301,.607,.852],
+  titan:   [.142, .683,.651,.599],
+  pluto:   [.081, .152,.339,.569]
+};
 
 export class SolarScene {
   constructor(canvas, context) {
@@ -116,6 +118,10 @@ export class SolarScene {
     this.buildStars(dust);
     this.buildBodies();
     this.buildMoons();
+    for (const rec of this.bodies.values()) {
+      const haze = HAZES[rec.body.id];
+      if (haze) rec.atmosphere = this.buildShell(rec, 1 + haze[0], HAZE_FRAG, true);
+    }
     this.buildBelts();
     this.buildOrbits();
     this.resize();
@@ -247,12 +253,17 @@ export class SolarScene {
     });
     else Object.assign(uniforms, {
       uColor: { value: c }, uColor2: { value: c2 },
-      uAtmo: { value: atmoOf(body) },
+      uAtmo: { value: new THREE.Color().fromArray(HAZES[body.id] ?? [0,0,0,0], 1) },
       uPole: { value: UP.clone() },
       // 完整标识决定噪声相位，避免同首字母、同长度的卫星共用一片地形。
       uSeed: { value: 100 * mulberry32([...body.id].reduce((n,c) => Math.imul(n,31)+c.charCodeAt(0),0))() },
       uId: { value: BODY_UIDS[body.id] ?? 0 }
     });
+    if (HAZES[body.id]) {
+      const axes = GIANT_AXES[body.id];
+      uniforms.uAxes = { value: axes ? new THREE.Vector2(...axes).multiplyScalar(1000/body.radius) : new THREE.Vector2(1,1) };
+      uniforms.uDetached = { value: body.id === 'titan' };
+    }
     return new THREE.ShaderMaterial({
       name: isEarth ? 'Earth' : 'Planet' + type,
       vertexShader: PLANET_VERT, fragmentShader: isEarth ? EARTH_FRAG : PLANET_FRAG,
@@ -271,7 +282,7 @@ export class SolarScene {
     const mesh = new THREE.Mesh(rec.mesh.geometry, mat);
     mesh.scale.setScalar(rec.body.radius * scale);
     mesh.renderOrder = glow ? 2 : 1;
-    rec.tilt.add(mesh);
+    rec.mesh.parent.add(mesh);
     return mesh;
   }
 
@@ -326,7 +337,7 @@ export class SolarScene {
           vertexShader: RING_VERT,
           fragmentShader: RING_FRAG,
           uniforms: {
-            ...rings, uSunDir: mat.uniforms.uSunDir, uPole: mat.uniforms.uPole,
+            ...rings, uAxes: mat.uniforms.uAxes, uSunDir: mat.uniforms.uSunDir, uPole: mat.uniforms.uPole,
             uPlanetR: mat.uniforms.uRadius
           },
           transparent: true, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true
@@ -334,6 +345,7 @@ export class SolarScene {
         const { x, y } = rings.uRadii.value;
         const ring = new THREE.Mesh(new THREE.RingGeometry(x*body.radius, y*body.radius, 384), ringMat);
         ring.rotation.x = -Math.PI / 2;
+        ring.renderOrder = 3; // 前景环遮住盘面边缘的薄霾，背面由行星的深度遮挡。
         tilt.add(ring);
         rec.ring = ring;
         rec.ringMat = ringMat;
@@ -398,7 +410,8 @@ export class SolarScene {
       const poleQ = new THREE.Quaternion().setFromRotationMatrix(
         new THREE.Matrix4().makeBasis(e1.clone().negate(), north, eOrbit)
       );
-      this.bodies.set(moon.id, { body: moon, root, mesh, mat, isMoon: true, basis: { e1, eOrbit }, poleQ });
+      const rec = { body: moon, root, mesh, mat, isMoon: true, basis: { e1, eOrbit }, poleQ };
+      this.bodies.set(moon.id, rec);
 
       // 普通卫星用圆轨道，月球在打开图层时从当前星历更新。
       const N = 128;

@@ -1,6 +1,5 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, Vector2 } from 'three';
 import { mulberry32 } from '../core/random.js';
-import { GIANT_AXES } from '../data/figures.js';
 
 // 以距行星中心的公里数定位主要环和环缝。亮度、光学厚度和密度波是近似值。
 // 天王星各窄环和土星 F 环适当加宽，让整环缩到几百像素时仍然可以分辨。
@@ -95,11 +94,9 @@ export function ringUniforms(body) {
   profile.minFilter = LinearMipmapLinearFilter;
   profile.magFilter = LinearFilter;
   profile.needsUpdate = true;
-  const [a,b] = GIANT_AXES[body.id];
   const km = body.radius / 1000;
   return {
     uRing: { value: profile },
-    uRadii: { value: new Vector2(inner/km,outer/km) },
-    uAxes: { value: new Vector2(a/km,b/km) }
+    uRadii: { value: new Vector2(inner/km,outer/km) }
   };
 }

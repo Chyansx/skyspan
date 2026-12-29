@@ -235,14 +235,6 @@ export const SMALL_WORLDS = /* glsl */`
     col += 0.16*dust + 0.11*fine;
     vec3 relief = 0.004*base + 0.0022*mantle + 0.00048*grit;
     litNormal = normalize(n-worldSlope(n,relief)*(1.-0.84*vents));
-  #elif BODY_TYPE == 11
-    // 土卫六：不透明的烃类雾霾掩盖地貌，北、南半球有轻微色差。
-    float stratus = fbm(vec3(4.*p.x, 37.*p.y, 4.*p.z), 4);
-    float haze = smoothstep(-0.1,0.53,p.y + 0.06*stratus);
-    float cap = smoothstep(0.72,0.99,abs(p.y) + stratus*0.024);
-    col = mix(vec3(0.93,0.654,0.27),vec3(0.76,0.527,0.28),haze);
-    col = mix(col,vec3(0.63,0.48,0.32),cap);
-    col += 0.026*stratus + 0.036*fbm(p*5.,3);
   #elif BODY_TYPE == 12
     // 冥王星：红棕色低反照率带和汤博区的两片氮冰平原（位置和边界均为示意）。
     float pixel = pixelSpan(p);
