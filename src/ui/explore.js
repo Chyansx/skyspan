@@ -37,7 +37,8 @@ function places(items, data) {
 }
 
 export function observationLinks(focus) {
-  return OBSERVATIONS.filter(o => !focus || o.focus === focus).map(o => `
+  return OBSERVATIONS.filter(o => !focus || o.focus === focus).map((o,i,list) => `
+    ${!focus && o.section !== list[i-1]?.section ? '<h3 class="section-title">'+o.section+'</h3>' : ''}
     <button type="button" class="destination observation" data-place="${o.name}">
       ${viewThumbnail(o.params)}
       <span>${o.name}<small>${o.time}</small></span>${ICONS.next}
@@ -66,7 +67,7 @@ export function explorePanel() {
       <div data-page="objects">${main.join('')}</div>
       <div data-page="satellites" hidden>${satellites}</div>
       <div data-page="observations" hidden>
-        <p class="hint">打开选景时，时间会暂停在下方标注的时刻。</p>
+        <p class="hint">选景会暂停在标注的时刻。也可以直接搜索地貌名称。</p>
         ${observationLinks()}
       </div>
       <div data-page="places" hidden>
