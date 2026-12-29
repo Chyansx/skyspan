@@ -47,6 +47,23 @@ float smallPits(vec3 p, float freq, float pixel, inout vec3 slope) {
 #endif
 `;
 
+export const PROVINCES = /* glsl */`
+#if defined(MEASURED) || BODY_TYPE == 10
+// 用本体经纬定义几个低反照率区域的近似范围。经纬从三维方向求得，
+// 非测量的颜色与小于格距的起伏始终在同一坐标系随行星自转。
+float province(vec3 p, vec2 center, vec2 radii, float angle) {
+  vec2 v = radians(center);
+  vec3 axis = vec3(cos(v.x)*cos(v.y),sin(v.y),-sin(v.x)*cos(v.y));
+  vec3 e = vec3(-sin(v.x),0.,-cos(v.x));
+  vec3 north = cross(axis,e);
+  vec2 d = vec2(dot(p,e),dot(p,north));
+  float c = cos(angle), s = sin(angle);
+  vec2 uv = vec2(c*d.x+s*d.y,c*d.y-s*d.x) / sin(radians(radii));
+  return length(uv) + 3.*max(0.,.35-dot(axis,p));
+}
+#endif
+`;
+
 export const MEASURED_ROCKS = /* glsl */`
 #ifdef MEASURED
 // 视场小于测高格距时用四次双线性读取完成三次 B 样条插值。梯度由
@@ -114,19 +131,6 @@ Landform landform(vec3 p, vec3 n, float pixel) {
                  * smoothstep(.06,.18,cosLat)*(1.-smoothstep(.36,.52,sun));
   }
   return field;
-}
-
-// 用本体经纬定义几个低反照率区域的近似范围。经纬从三维方向求得，
-// 非测量的颜色与小于格距的起伏始终在同一坐标系随行星自转。
-float province(vec3 p, vec2 center, vec2 radii, float angle) {
-  vec2 v = radians(center);
-  vec3 axis = vec3(cos(v.x)*cos(v.y),sin(v.y),-sin(v.x)*cos(v.y));
-  vec3 e = vec3(-sin(v.x),0.,-cos(v.x));
-  vec3 north = cross(axis,e);
-  vec2 d = vec2(dot(p,e),dot(p,north));
-  float c = cos(angle), s = sin(angle);
-  vec2 uv = vec2(c*d.x+s*d.y,c*d.y-s*d.x) / sin(radians(radii));
-  return length(uv) + 3.*max(0.,.35-dot(axis,p));
 }
 
 #if BODY_TYPE == 7

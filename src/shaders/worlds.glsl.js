@@ -427,47 +427,75 @@ vec3 cometRock(vec3 pos,vec3 n,out vec3 normal) {
 #endif
 `;
 
-export const SMALL_WORLDS = /* glsl */`
-  #elif BODY_TYPE == 8
-    col = cometRock(vPosL,n,litNormal);
-  #elif BODY_TYPE == 9
-    col = icyMoon(p,n,pixelSpan(p),litNormal);
-  #elif BODY_TYPE == 10
-    // 木卫一：硫磺与二氧化硫的浅色沉积、红色喷发晕和玄武岩质火山口。
-    float pixel = pixelSpan(p);
-    vec3 base, mantle, grit;
-    float land = reliefFbm(p+0.7/4.1,4.1,5,pixel,base);
-    float dust = reliefFbm(p+1.55*land/13.,13.,4,pixel,mantle);
-    float fine = reliefFbm(p+0.37*dust/66.,66.,3,pixel,grit);
-    float caldera = snoise(p*10. + 4.7 + 0.08*fine);
-    float vents = smoothstep(0.58,0.80,caldera + 0.18*dust + 0.10*fine);
-    float aureole = smoothstep(0.2,0.72,caldera + 0.2*dust);
-    float mineral = smoothstep(-0.31,0.33,land + 0.74*dust);
-    col = mix(vec3(0.94,0.85,0.62),vec3(0.87,0.61,0.19),mineral);
-    col = mix(col,vec3(0.61,0.28,0.13),smoothstep(0.56,1.0,abs(p.y) + 0.21*dust)*0.75 + aureole*0.61);
-    col = mix(col,vec3(0.18,0.12,0.09),vents);
-    col += 0.16*dust + 0.11*fine;
-    vec3 relief = 0.004*base + 0.0022*mantle + 0.00048*grit;
-    litNormal = normalize(n-worldSlope(n,relief)*(1.-0.84*vents));
-  #elif BODY_TYPE == 12
-    // 冥王星：红棕色低反照率带和汤博区的两片氮冰平原（位置和边界均为示意）。
-    float pixel = pixelSpan(p);
-    vec3 ice, ribs, grit;
-    float highland = reliefFbm(p,4.3,5,pixel,ice);
-    float ridge = reliefFbm(p+highland/19.,19.,4,pixel,ribs);
-    float fleck = reliefFbm(p,73.,3,pixel,grit);
-    vec2 q = p.zy + vec2(highland,ridge)*0.073;
-    float west = length((q-vec2(-0.17,0.26)) / vec2(0.29,0.53));
-    float east = length((q-vec2(0.19,0.28)) / vec2(0.29,0.43));
-    float heart = (1.-smoothstep(0.76,1.08,min(west,east)+0.09*ridge)) * smoothstep(0.48,0.78,-p.x);
-    float plain = smoothstep(0.20,0.82,abs(p.y)+highland*0.56+0.21*ridge);
-    float dark = 1.-smoothstep(0.07,0.36,abs(p.y+0.08 + 0.24*highland + 0.09*ridge));
-    vec4 craters = impactAt(vUv);
-    col = mix(vec3(0.70,0.51,0.38),vec3(0.84,0.78,0.72),plain);
-    col = mix(col,vec3(0.27,0.135,0.096),dark*0.88);
-    col += highland*0.22 + ridge*0.19 + fleck*0.15 + (craters.r-0.5)*0.78;
-    col = mix(col,vec3(0.91,0.84,0.76)+0.046*ridge+0.048*fleck,heart);
-    vec3 relief = 0.003*ice + 0.002*ribs + 0.00038*grit;
-    vec3 slope = 1.1*impactSlope(n,craters.gb) - worldSlope(n,relief);
-    litNormal = normalize(n + slope*(1.-heart));
+// 木卫一。硫与二氧化硫覆盖层在赤道和高纬度的颜色不同。
+// 以本体东经、纬度约束显著喷发中心，喷出物和玄武岩流的形状均为模拟。
+export const IO_CRUST = /* glsl */`
+#if BODY_TYPE == 10
+vec3 ioSurface(vec3 p,vec3 n,float pixel,out vec3 normal) {
+  vec3 bed,ash,flow,grit,fine;
+  float region = reliefFbm(p+2.83,2.69,4,pixel,bed);
+  float sulfur = reliefFbm(p+.081*region,8.37,4,pixel,ash);
+  float lobes = reliefFbm(p+.023*region,26.,4,pixel,flow);
+  float dust = reliefFbm(p,87.,4,pixel,grit);
+  float sand = reliefFbm(p,282.,3,pixel,fine);
+  float melt = snoise(10.4*p+vec3(.67*region,.41*sulfur,.27*lobes)+1.17);
+  float broken = .24*lobes+.14*dust+.11*sand;
+  float deposit = region+.68*sulfur+.41*lobes+.17*dust;
+  float pole = smoothstep(.331,.936,abs(p.y)+.41*region+.16*lobes);
+  float sulfurIce = smoothstep(-.36,.43,-.18*p.y+deposit+.22*abs(melt));
+  vec3 gold = mix(vec3(.692,.417,.155),vec3(.961,.791,.29),.48+.72*sulfur+.37*lobes);
+  vec3 white = mix(vec3(.873,.736,.468),vec3(.96,.932,.83),.62+.58*region+.32*lobes);
+  vec3 color = mix(gold,white,sulfurIce);
+  color = mix(color,vec3(.569,.283,.164)+.17*deposit,.88*pole);
+  float sulfurField = smoothstep(.18,.67,-region+.34*sulfur+.24*lobes+.13*dust);
+  color = mix(color,vec3(.803,.378,.17)+.18*sulfur,.49*sulfurField);
+
+  // 小型火山口与熔岩舌沿裂隙连在一起。暗色平坦熔岩床四周是隆起的坑缘。
+  float vein = snoise(vec3(p.x*21.,p.y*41.,p.z*22.)+.51*lobes+region);
+  float setting = smoothstep(-.33,.29,region+.37*lobes+.29*vein-.11*p.y);
+  float temp = melt+broken+.18*vein-.18*(1.-setting);
+  float site = smoothstep(.46,.74,temp);
+  float trough = smoothstep(.668,.796,temp+.23*lobes);
+  float tongue = (1.-smoothstep(.02,.146+min(.13,pixel*15.),abs(vein+.17*sulfur)))*smoothstep(.29,.64,melt+.27*dust)*setting;
+  tongue *= 1.-smoothstep(.006,.023,pixel);
+  float aureole = smoothstep(.28,.63,melt+.14*lobes)*(1.-site);
+  float satellite = snoise(p*28.+.31*lobes+vec3(.12*region,.24*vein,.25*sulfur));
+  float small = smoothstep(.682,.827,satellite+.114*lobes+.12*dust)*smoothstep(-.29,.37,deposit+.34*melt);
+  float basalt = max(small,max(trough,tongue));
+  color = mix(color,vec3(.713,.339,.142),.32*aureole);
+  color = mix(color,vec3(.287,.292,.204),.58*site);
+  float rough = smoothstep(.06,.73,abs(sulfur)+.52*abs(region)+.22*lobes);
+
+  // 佩莱周围的红色硫沉积不闭合，旁边叠压较新的皮兰喷发暗斑。
+  float rim = province(p,vec2(104.4,-18.7),vec2(20.7,16.5),.39);
+  float d = rim+.171*region+.173*sulfur+.118*lobes+.047*dust;
+  float downwind = smoothstep(-.29,.14,.27-p.z-.93*p.x+.36*deposit);
+  float red = (1.-smoothstep(.069,.413,abs(d-1.)))*(.62+.41*deposit-.39*site)*(.63+.37*downwind);
+  float gap = smoothstep(-.26,.09,p.y+.36*p.x+.31+.24*sulfur);
+  red *= 1.-.68*gap*smoothstep(-.44,-.11,-p.x);
+  float axis = p.y+.32+.37*(p.x+.235)+.047*lobes;
+  float pele = (1.-smoothstep(.008,.037,abs(axis)))*(1.-smoothstep(.17,.49,d));
+  float pillan = province(p,vec2(116.8,-12.3),vec2(5.9,4.1),-.23)+.25*lobes+.21*dust;
+  float black = 1.-smoothstep(.42,1.16,pillan);
+  color = mix(color,vec3(.74,.151,.067),clamp(red,0.,.85));
+  color = mix(color,vec3(.288,.195,.114),black*.86);
+  basalt = max(basalt*(.54+.46*smoothstep(.69,1.47,d)),max(pele,.54*black));
+
+  // 普罗米修斯的白色沉降圈和洛基的弧形熔岩湖。
+  float prom = province(p,vec2(-153.9,-1.5),vec2(6.6,5.6),.18)+.16*lobes;
+  float plume = 1.-smoothstep(.09,.49,abs(prom-1.));
+  color = mix(color,vec3(.945,.934,.843),.81*plume);
+  float lake = province(p,vec2(51.2,12.6),vec2(4.2,3.3),-.51)+.18*lobes;
+  float island = province(p,vec2(52.3,12.1),vec2(2.8,1.57),-.39)+.16*sulfur;
+  float loki = (1.-smoothstep(.81,1.11,lake))*smoothstep(.74,1.14,island);
+  basalt = max(basalt,max(loki,1.-smoothstep(.14,.43,prom)));
+  color += .096*lobes+.121*dust+.129*sand;
+  color = mix(color,vec3(.151,.121,.089)+.073*lobes+.086*dust,basalt*.978);
+  vec3 ridge = .0091*bed+.0043*ash+.00203*flow+.00058*grit+.000172*fine;
+  ridge += (.0082*ash+.0015*flow)*smoothstep(.18,.48,-sulfur+.28*lobes)*sulfurField;
+  vec3 grade = ridge*(.52+.94*rough)-.0056*flow*(2.*smoothstep(-.14,.14,lobes)-1.)*site;
+  normal = normalize(n-worldSlope(n,grade)*(1.-.79*basalt));
+  return color;
+}
+#endif
 `;

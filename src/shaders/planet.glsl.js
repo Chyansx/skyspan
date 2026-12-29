@@ -1,10 +1,10 @@
 import { SOLAR_SURFACE, CORONA } from './sun.glsl.js';
 import { NOISE_GLSL } from './noise.glsl.js';
-import { HEIGHT_FIELD, MEASURED_ROCKS, CRATER_DETAIL } from './relief.glsl.js';
+import { HEIGHT_FIELD, MEASURED_ROCKS, CRATER_DETAIL, PROVINCES } from './relief.glsl.js';
 import { CLOUD_DECKS } from './cloudDecks.glsl.js';
-import { BUMP, COMET_CRUST, IMPACT_SHAPES, ROCKY_WORLDS, SMALL_WORLDS } from './worlds.glsl.js';
+import { BUMP, COMET_CRUST, IMPACT_SHAPES, ROCKY_WORLDS, IO_CRUST } from './worlds.glsl.js';
 
-import { ICE_FIELDS } from './ice.glsl.js';
+import { ICE_FIELDS, PLUTO_ICE } from './ice.glsl.js';
 import { BODY_UIDS } from '../data/figures.js';
 
 const SURFACE_IDS = /* glsl */`
@@ -106,10 +106,13 @@ ${IMPACT_SHAPES}
 ${BUMP}
 ${HEIGHT_FIELD}
 ${CRATER_DETAIL}
+${PROVINCES}
 ${MEASURED_ROCKS}
 ${ROCKY_WORLDS}
 ${COMET_CRUST}
 ${ICE_FIELDS}
+${PLUTO_ICE}
+${IO_CRUST}
 #ifdef AXIAL_UV
 uniform sampler2D uShadowDepth;
 uniform float uCast;
@@ -166,7 +169,14 @@ void main(){
     col = uId == ID_JUPITER ? jovian(p,pixel) : saturnian(p,pixel);
   #elif BODY_TYPE == 2
     col = iceGiant(p,length(fwidth(p)));
-${SMALL_WORLDS}
+  #elif BODY_TYPE == 8
+    col = cometRock(vPosL,n,litNormal);
+  #elif BODY_TYPE == 9
+    col = icyMoon(p,n,pixelSpan(p),litNormal);
+  #elif BODY_TYPE == 10
+    col = ioSurface(p,n,pixelSpan(p),litNormal);
+  #elif BODY_TYPE == 12
+    col = plutoSurface(p,n,pixelSpan(p),litNormal);
   #else
     col = crateredWorld(p,n,pixelSpan(p),litNormal);
   #endif

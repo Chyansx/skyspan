@@ -351,3 +351,81 @@ vec3 icyMoon(vec3 p,vec3 n,float pixel,out vec3 normal) {
 }
 #endif
 `;
+
+// 冥王星的明暗分区以新视野号所见的大尺度形态为参照，边界和细节均由程序生成。
+export const PLUTO_ICE = /* glsl */`
+#if BODY_TYPE == 12
+vec3 plutoSurface(vec3 p,vec3 n,float pixel,out vec3 normal) {
+  vec3 plateau,bed,block,scree,grain;
+  float land = reliefFbm(p+.71,3.26,5,pixel,plateau);
+  float hills = reliefFbm(p+.011*land,13.1,4,pixel,bed);
+  float ridges = reliefFbm(p+.005*hills,41.7,4,pixel,block);
+  float gravel = reliefFbm(p,146.,4,pixel,scree);
+  float fleck = reliefFbm(p,393.,3,pixel,grain);
+  float broken = hills+.42*ridges+.17*gravel;
+  float mantle = land+.44*broken;
+  vec4 pits = impactAt(vUv);
+  float drift = clamp(.69*land+.81*broken+.28*gravel,-1.,1.);
+  float basinColor = snoise(p*1.81+vec3(.37*land,.11*hills,.024*ridges));
+  // 汤博区西半部的低地南端逐渐收窄，东半部被侵蚀成孤立的山峰和浅色高原。
+  vec2 q = p.zy+vec2(.048*land+.039*broken,.063*land-.032*broken);
+  q.x += .054*q.y;
+  float taper = smoothstep(-.38,.42,q.y);
+  float west = length(vec2((q.x+.046+.137*taper)/(.088+.186*taper),(q.y-.141)/.489));
+  float east = length(vec2((q.x-.016-.251*taper)/(.151+.149*taper),(q.y-.133)/.442));
+  float near = smoothstep(.27,.56,-p.x);
+  float basin = west+.116*broken+.043*gravel;
+  float plain = (1.-smoothstep(.916,1.025,basin))*near;
+  float eastEdge = east+.177*mantle+.128*ridges+.062*gravel;
+  float ice = (1.-smoothstep(.87,1.089,eastEdge))*near;
+  float rim = iceLine(basin-1.063,.151,pixel*3.)*near*(.49+.61*smoothstep(-.18,.27,.12-q.y-.73*q.x+.79*drift));
+  // 深色有机沉积主要聚集在赤道，向两极过渡到带状的赭色高地。
+  float y = p.y+.073+.143*land+.086*broken;
+  float dark = (1.-smoothstep(.138,.323,abs(y)))*smoothstep(-.39,.33,.34-p.z+.19*p.x+drift*.47);
+  float flank = (1.-smoothstep(.25,.57,abs(y-.098)))*(.83+.17*drift);
+  float polar = smoothstep(.19,.81,abs(p.y)+.18*mantle);
+  float belt = smoothstep(.52,.94,p.y+.19*broken);
+  vec3 rust = mix(vec3(.591,.373,.255),vec3(.827,.698,.553),.46+.56*mantle);
+  vec3 high = mix(vec3(.481,.417,.367),vec3(.811,.766,.69),.52+.34*drift+.41*basinColor);
+  vec3 crust = mix(rust,high,polar);
+  crust = mix(crust,vec3(.763,.572,.37)+.096*drift,.62*belt);
+  crust = mix(crust,vec3(.56,.338,.198)+.146*drift,.69*flank);
+  vec3 carbon = mix(vec3(.223,.123,.097),vec3(.561,.316,.209),.5+drift*.79);
+  crust = mix(crust,carbon,.96*dark);
+  float glacial = smoothstep(.09,.41,.52*basinColor+.68*mantle-.081*gravel);
+  crust = mix(crust,vec3(.803,.783,.734)+.081*drift,.61*glacial*polar);
+  crust = mix(crust,vec3(.924,.861,.795)+.112*drift,.89*ice);
+  vec3 fine = vec3(0.);
+  float wear = smallPits(p,41.,pixel,fine);
+  float pock = (1.-.57*ice)*(1.-.71*rim);
+  crust += (pits.r-128./255.+wear)*pock*.81+.051*hills+.081*ridges+.119*gravel+.11*fleck;
+  crust += vec3(.126,.123,.121)*rim*(.19+1.26*abs(ridges));
+  float rough = .76+1.29*rim+.19*ice-.21*glacial;
+  vec3 slope = (.0043*plateau+.00335*bed+.00157*block+.00038*scree+.000137*grain)*rough;
+  slope += fine*pock-.0047*block*rim*(2.*smoothstep(-.13,.13,ridges)-1.);
+  // 高纬谷地从覆霜台地之间穿过，低地深色条带仅在局部连通。
+  vec3 axis = normalize(vec3(.405,.217,-.842));
+  float trough = dot(p,axis)-.21+.072*land+.021*hills+.004*gravel;
+  float cuts = smoothstep(.39,.85,p.y+.32*broken)*(.71+.26*land);
+  slope += axis*(.0038*cuts*sign(trough)*stepSlope(.004,.029,abs(trough)));
+  crust += (.085*iceLine(abs(trough)-.026,.005,pixel)-.131*iceLine(trough,.015,pixel))*cuts;
+  vec3 grade = worldSlope(n,slope)-1.58*pock*impactSlope(n,pits.gb);
+  crust *= 1.-.57*pock*pitShade(n,pits.a,pixel);
+  if (plain>0.) {
+    // 斯普特尼克平原的氮冰对流单元呈数十公里宽的多边形，沟边有暗色夹杂物。
+    vec3 wall; float tone;
+    float d = cellEdge(p*46.+vec3(.43*hills,.39*land,.24*ridges),wall,tone);
+    float seam = iceLine(d,.061,pixel*46.);
+    float groove = .0062*stepSlope(.013,.135,d)*(1.-smoothstep(.003,.012,pixel));
+    float dirt = smoothstep(.19,.89,.88*land+.54*hills+.32*gravel+.27*q.y);
+    vec3 sheet = mix(vec3(.896,.847,.778),vec3(.676,.536,.433),dirt);
+    sheet += .025*(tone-.5)+.046*hills+.041*gravel+.029*fleck-.045*seam;
+    vec3 flatSlope = groove*wall+.0005*bed+.00013*block+.000036*scree;
+    grade = mix(grade,worldSlope(n,flatSlope),plain);
+    crust = mix(crust,sheet,plain);
+  }
+  normal = normalize(n-grade);
+  return crust;
+}
+#endif
+`;
