@@ -8,7 +8,7 @@ import { elevGrid } from '../core/terrain.js';
 import { mulberry32, subsolarPoint } from '../core/astro.js';
 import { ephemeris, helioPositionOf } from '../core/ephemeris.js';
 import { createPatchJob, stepPatchJob } from './patchCore.js';
-import { bboxOf } from './raster.js';
+import { bboxOf } from '../core/polygon.js';
 
 // 这些画布只用于地表纹理合成。频繁读取位图并叠加密集灯光时优先使用
 // CPU 后备存储，避免把数千次 screen 合成与 WebGL 场景挤在同一 GPU 队列上。

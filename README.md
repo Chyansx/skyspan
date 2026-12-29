@@ -54,7 +54,7 @@ The eight planets, Pluto and the Moon use astronomy-engine by default. Developer
 
 ### Earth accuracy
 
-The elevation grid holds 3600 × 1800 samples quantized in 5 m steps. Probes use interpolated heights or estimated lake levels. The displayed 0.08 m/px describes screen sampling for one viewport. It conveys no such accuracy for elevation, buildings or roads.
+The elevation grid holds 3600 × 1800 samples quantized in 5 m steps. Probes use interpolated heights or static lake levels. If neither a reference level nor a grid cell falls within a lake, only coordinates are available. The displayed 0.08 m/px describes screen sampling for one viewport. It conveys no such accuracy for elevation, buildings or roads.
 
 ### Spherical surface
 

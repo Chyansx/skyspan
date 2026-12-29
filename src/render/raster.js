@@ -3,26 +3,7 @@
 // 性能说明：Canvas2D 的 evenodd 填充在 40 万顶点级别多边形上会退化到数秒（软件光栅化更甚），
 // 这里用活动边表（AET）扫描线：O(E + 行×活动边 + 覆盖像素)，2048×1024 全域掩膜 ~ 100 ms 量级。
 
-const _bb = new WeakMap();
-
-/** 多边形经纬包围盒（缓存） */
-export function bboxOf(poly) {
-  let bb = _bb.get(poly);
-  if (bb) return bb;
-  let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
-  const rings = [poly.outer, ...poly.holes];
-  for (let r = 0; r < rings.length; r++) {
-    const ring = rings[r];
-    for (let i = 0; i < ring.length; i++) {
-      const x = ring[i][0], y = ring[i][1];
-      if (x < minLon) minLon = x; if (x > maxLon) maxLon = x;
-      if (y < minLat) minLat = y; if (y > maxLat) maxLat = y;
-    }
-  }
-  bb = [minLon, maxLon, minLat, maxLat];
-  _bb.set(poly, bb);
-  return bb;
-}
+import { bboxOf } from '../core/polygon.js';
 
 const _xs = [];
 

@@ -3,16 +3,19 @@
 // 陆地/湖泊/冰川类型由 Natural Earth 1:10m 多边形 evenodd 精确判定（1° 网格索引）
 // 说明：0.1° 格网（约 11 km 格距，5 m 量化）；测点海拔/水深主值来自真实高程数据。
 import { getLandPolygons, getLakePolygons } from '../data/coastlines.js';
+import { bboxOf, pointInRing } from './polygon.js';
 import { DEG, EARTH_RADIUS } from '../data/constants.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG } from '../data/elevation.js';
 
 // ---------- 真实高程格网 ----------
 // 由 loadElevation()（Worker 异步解码 public/data/elevation.bin）注入；未加载前访问会抛出明确错误
 let _grid = null;
-/** 注入已解码的高程格网（Int16Array，米）；同时重置依赖它的起伏场缓存 */
+const estimatedLevels = new Map();
+/** 注入已解码的高程格网（Int16Array，米），同步清空格网派生结果。 */
 export function setElevGrid(g) {
   _grid = g;
   reliefRows = [];
+  estimatedLevels.clear();
 }
 export function hasElevGrid() { return !!_grid; }
 function grid() {
@@ -82,7 +85,7 @@ export function realElevation(lon, lat) {
   return CR(c0, c1, c2, c3, ty);
 }
 
-// ---------- 2D 值噪声细节（确定性，整数哈希实现，比三角函数哈希快约 3 倍） ----------
+// ---------- 球面细节 ----------
 // 三维值噪声直接取样于单位球。经线在极区收敛，±180° 共用同一列地形。
 function hash(h) {
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -103,38 +106,15 @@ function noise3(x,y,z) {
 }
 
 // ---------- 陆地/湖泊精确判定（Natural Earth 原始矢量多边形 + 1° 空间网格索引） ----------
-// 原先用 2048×1024 栅格掩膜，赤道处约 19 km/像素，光标读数与边界会出现公里级偏差；
-// 改为对 1:10m 多边形（0.001° ≈ 111 m 量化）做 evenodd 精确判定，并建立 1° 网格索引避免全量遍历。
-// 同时省去启动期 40 万顶点的掩膜光栅化。
 const IDX_GX = 360, IDX_GY = 180;
+const SEA = { type:0 }, CASPIAN = { type:2, elevation:-28 };
 let _geoIdx = null;
 
-function pointInRing(lon, lat, ring) {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
-    if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-function buildCellIndex(polys, kind) {
+function buildCellIndex(polys, type) {
   const cells = new Array(IDX_GX * IDX_GY);
-  for (let idx = 0; idx < polys.length; idx++) {
-    const poly = polys[idx];
-    const rings = [poly.outer, ...poly.holes];
-    let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
-    for (let r = 0; r < rings.length; r++) {
-      const ring = rings[r];
-      for (let i = 0; i < ring.length; i++) {
-        const x = ring[i][0], y = ring[i][1];
-        if (x < minLon) minLon = x;
-        if (x > maxLon) maxLon = x;
-        if (y < minLat) minLat = y;
-        if (y > maxLat) maxLat = y;
-      }
-    }
-    const entry = { kind, outer: poly.outer, holes: poly.holes, minLon, maxLon, minLat, maxLat };
+  for (const poly of polys) {
+    const [minLon, maxLon, minLat, maxLat] = bboxOf(poly);
+    const entry = { poly, type };
     const cy0 = Math.max(0, Math.min(IDX_GY - 1, Math.floor(minLat + 90)));
     const cy1 = Math.max(0, Math.min(IDX_GY - 1, Math.floor(maxLat + 90)));
     for (const s of [-360, 0, 360]) {
@@ -155,123 +135,121 @@ function buildCellIndex(polys, kind) {
   return cells;
 }
 
-function buildGeoIndex() {
-  return {
-    land: buildCellIndex(getLandPolygons(), 'land'),
-    lakes: buildCellIndex(getLakePolygons(), 'lake')
-  };
-}
-
-/** 返回 0 海洋 / 1 陆地 / 2 内陆水体（含陆地多边形里的洞：里海等） */
-function testCells(cells, lon, lat) {
+// 返回实际命中的多边形，避免另按坐标半径猜测是哪座湖。
+function findPolygon(cells, lon, lat) {
   const cx = Math.max(0, Math.min(IDX_GX - 1, Math.floor(lon + 180)));
   const cy = Math.max(0, Math.min(IDX_GY - 1, Math.floor(lat + 90)));
   const list = cells[cy * IDX_GX + cx];
-  if (!list) return 0;
-  for (let e = 0; e < list.length; e++) {
-    const entry = list[e];
-    if (lat < entry.minLat || lat > entry.maxLat) continue;
+  if (!list) return null;
+  let fallback = null;
+  for (const entry of list) {
+    const { poly } = entry;
+    const [minLon, maxLon, minLat, maxLat] = bboxOf(poly);
+    if (lat < minLat || lat > maxLat) continue;
     for (const s of [-360, 0, 360]) {
-      const l = lon + s;
-      if (l < entry.minLon || l > entry.maxLon) continue;
-      if (!pointInRing(l, lat, entry.outer)) continue;
-      let inHole = false;
-      for (let h = 0; h < entry.holes.length; h++) {
-        if (pointInRing(l, lat, entry.holes[h])) { inHole = true; break; }
-      }
-      if (entry.kind === 'lake') {
-        if (!inHole) return 2;
-      } else {
-        return inHole ? 2 : 1;
-      }
+      const x = lon + s;
+      if (x < minLon || x > maxLon || !pointInRing(x,lat,poly.outer)) continue;
+      if (!poly.holes.some(r => pointInRing(x,lat,r))) return entry;
+      // 当前陆地数据的三个内环均属于里海。先检查其他陆地，避免遮掉海中岛屿。
+      if (entry.type === 1) fallback = CASPIAN;
     }
   }
-  return 0;
+  return fallback;
 }
 
-/** 地表类型：0 = 海洋，1 = 陆地，2 = 内陆湖泊（精确多边形判定） */
+function surface(lon, lat) {
+  if (!(lat >= -90 && lat <= 90)) return SEA;
+  _geoIdx ??= { land:buildCellIndex(getLandPolygons(),1), lakes:buildCellIndex(getLakePolygons(),2) };
+  const x = ((lon + 540) % 360) - 180;
+  return findPolygon(_geoIdx.lakes,x,lat) ?? findPolygon(_geoIdx.land,x,lat) ?? SEA;
+}
+
+/** 地表类型：0 海洋，1 陆地，2 湖泊。 */
 export function surfaceType(lon, lat) {
-  if (!(lat >= -90 && lat <= 90)) return 0;
-  if (!_geoIdx) _geoIdx = buildGeoIndex();
-  const lo = ((lon + 540) % 360) - 180;
-  const lake = testCells(_geoIdx.lakes, lo, lat);
-  if (lake) return 2;
-  return testCells(_geoIdx.land, lo, lat);
+  return surface(lon,lat).type;
 }
 
 export function inLand(lon, lat) {
   return surfaceType(lon, lat) === 1;
 }
 
+// 原仓库主要湖泊的近似湖面海拔（米），用 Natural Earth 的 NE_ID 匹配。
+// 连通湖湾在数据里可能是独立的面。湖底水深不能用作水面高度。
+const LAKE_LEVELS = new Map([
+  [1159106721,156], // 大熊湖
+  [1159106729,156], [1159106739,156], // 大奴湖、麦克劳德湾
+  [1159106747,217], // 温尼伯湖
+  [1159106757,174], // 伊利湖
+  [1159106765,74],  // 安大略湖
+  [1159106791,32],  // 尼加拉瓜湖
+  [1159106843,248], // 马尼托巴湖
+  [1159106851,254], // 温尼伯戈西斯湖
+  [1159106863,213], // 阿萨巴斯卡湖
+  [1159106925,30],  // 内蒂林湖
+  [1159112991,183], [1159113039,183], // 苏必利尔湖、怀特菲什湾
+  [1159113005,176], // 密歇根湖
+  [1159113021,176], [1159113055,176], [1159113071,176], [1159113081,176], // 休伦湖及其湖湾
+  [1159113095,5],   // 拉多加湖
+  [1159113111,342], // 巴尔喀什湖
+  [1159113127,456], // 贝加尔湖
+  [1159113145,615], // 艾伯特湖
+  [1159113163,474], // 马拉维湖
+  [1159113185,773], // 坦噶尼喀湖
+  [1159113191,1134], // 维多利亚湖
+  [1159113219,280], // 乍得湖
+  [1159113251,33],  // 奥涅加湖
+  [1159113265,1784], // 塔纳湖
+  [1159113279,3812], // 的的喀喀湖
+  [1159113405,917], // 姆韦鲁湖
+  [1159113531,1060], // 班韦乌卢湖
+  [1159114299,793], // 鲁夸湖
+  [1159114657,340], // 通巴湖
+  [1159117255,300], // 马伊恩东贝湖
+  [1159125055,485], // 卡里巴湖
+  [1159125095,183], // 纳赛尔湖
+  [1159125149,85],  // 沃尔特湖
+  [1159126091,-15], [1159126189,-15], // 艾尔湖
+  [1159126421,1280], // 大盐湖
+  [1159126655,1607], // 伊塞克湖
+  [1159126669,360], // 图尔卡纳湖
+  [1159126725,3196], // 青海湖
+  [1159126761,1275], // 乌尔米耶湖
+  [1159126789,347], // 阿拉湖
+  [1159126829,1640], // 凡湖
+  [1159126951,3686], // 波波湖
+  [1729982865,42]   // 北咸海
+]);
 
-// ---------- 湖面高程 ----------
-// ETOPO1 格网在大型湖泊内部记录的是湖底地形（如苏必利尔湖 -130 m、里海 -660 m），
-// 因此湖面海拔以主要湖泊的实测湖面高程为准；未收录的湖泊回退到周边地表高值估计。
-const LAKE_SURFACE = [
-  // [lon, lat, 湖面海拔 m]
-  [51.0, 42.0, -28, 6],        // 里海
-  [-87.0, 47.5, 183, 5],       // 苏必利尔湖
-  [-87.0, 44.0, 176, 3],       // 密歇根湖
-  [-82.0, 45.0, 176, 3],       // 休伦湖
-  [-81.0, 42.2, 174, 2],       // 伊利湖
-  [-78.0, 43.6, 74, 2.5],      // 安大略湖
-  [-98.0, 52.5, 217, 3],       // 温尼伯湖
-  [-121.0, 65.5, 156, 3.5],    // 大熊湖
-  [-114.0, 61.5, 156, 3.5],    // 大奴湖
-  [-110.0, 59.2, 213, 3],      // 阿萨巴斯卡湖
-  [108.0, 53.5, 456, 3],       // 贝加尔湖
-  [31.5, 61.0, 5, 2.5],        // 拉多加湖
-  [35.5, 61.8, 33, 2.5],       // 奥涅加湖
-  [33.0, -1.0, 1134, 2.5],     // 维多利亚湖
-  [29.6, -6.5, 773, 3],        // 坦噶尼喀湖
-  [34.5, -12.0, 474, 1.8],     // 马拉维湖
-  [36.0, 3.5, 360, 2.5],       // 图尔卡纳湖
-  [30.5, 1.5, 615, 1.5],       // 艾伯特湖
-  [-69.5, -15.8, 3812, 2.5],   // 的喀喀湖
-  [-67.0, -18.5, 3686, 1.5],   // 波波湖
-  [14.5, 13.2, 280, 3],        // 乍得湖
-  [137.3, -28.5, -15, 2.5],    // 艾尔湖
-  [77.3, 42.4, 1607, 1.5],     // 伊塞克湖
-  [74.5, 46.5, 342, 2.5],      // 巴尔喀什湖
-  [81.5, 46.2, 347, 1.5],      // 阿拉湖
-  [43.0, 38.6, 1640, 1.5],     // 凡湖
-  [45.3, 37.7, 1275, 1.2],     // 乌尔米耶湖
-  [100.2, 36.9, 3196, 1.8],    // 青海湖
-  [59.5, 45.0, 42, 2.5],       // 咸海
-  [32.5, 23.5, 183, 2],        // 纳赛尔湖
-  [0.0, 7.0, 85, 2.5],         // 沃尔特湖
-  [-28.0, -17.0, 485, 2],      // 卡里巴湖
-  [-112.5, 41.0, 1280, 1.5],   // 大盐湖
-  [32.5, -1.0, 1134, 1.2],     // 维多利亚湖（东侧）
-  [-92.0, 12.0, 32, 2],        // 尼加拉瓜湖
-  [37.3, 12.0, 1784, 1.2],     // 塔纳湖
-  [32.6, -8.0, 793, 1.5],      // 鲁夸湖
-  [29.0, -9.0, 917, 1.5],      // 姆韦鲁湖
-  [30.0, -12.0, 1060, 1.5],    // 班韦乌卢湖
-  [18.5, -2.0, 300, 2],        // 马伊恩东贝湖
-  [18.0, -1.0, 340, 1.5],      // 通巴湖
-  [-99.0, 66.0, 30, 2.5],      // 内蒂林湖
-  [-100.0, 52.5, 254, 1.5],    // 温尼伯戈西斯湖
-  [-98.0, 51.0, 248, 1.5],     // 马尼托巴湖
-];
+// 对未收录的湖面，只取边界之内、岛屿之外的格心。按湖面缓存中位数，
+// 不会随测点靠近高岸而升高。湖中没有独立格心时不返回虚构的海拔。
+function lakeLevel({ type, poly, elevation }) {
+  if (type !== 2) return null;
+  if (!poly) return elevation;
+  const [minLon, maxLon, minLat, maxLat] = bboxOf(poly);
+  const level = LAKE_LEVELS.get(poly.id);
+  if (level !== undefined) return level;
+  if (estimatedLevels.has(poly)) return estimatedLevels.get(poly);
+  const g = grid(), heights = [];
+  const x0 = Math.ceil((minLon-ELEV_LON0)/ELEV_DEG), x1 = Math.floor((maxLon-ELEV_LON0)/ELEV_DEG);
+  const y0 = Math.ceil((minLat-ELEV_LAT0)/ELEV_DEG), y1 = Math.floor((maxLat-ELEV_LAT0)/ELEV_DEG);
+  for (let y = y0; y <= y1; y++) {
+    const lat = ELEV_LAT0 + y*ELEV_DEG;
+    for (let x = x0; x <= x1; x++) {
+      const lon = ELEV_LON0 + x*ELEV_DEG;
+      if (pointInRing(lon,lat,poly.outer) && !poly.holes.some(r => pointInRing(lon,lat,r))) {
+        heights.push(g[y*ELEV_W + x]);
+      }
+    }
+  }
+  heights.sort((a,b) => a-b);
+  const i = heights.length >> 1;
+  const value = !heights.length ? null : heights.length % 2 ? heights[i] : (heights[i-1] + heights[i])/2;
+  estimatedLevels.set(poly,value);
+  return value;
+}
 
-/** 湖面海拔（米）：查主要湖泊表，未命中时用周边 8 点地表最高值估计 */
 export function lakeSurfaceElevation(lon, lat) {
-  let best = null, bestD = Infinity;
-  for (const [lo, la, h, r] of LAKE_SURFACE) {
-    let dLon = Math.abs(lon - lo);
-    if (dLon > 180) dLon = 360 - dLon;
-    const d = Math.hypot(dLon * Math.cos(lat * Math.PI / 180), lat - la);
-    if (d < r && d < bestD) { bestD = d; best = h; }
-  }
-  if (best !== null) return best;
-  let mx = -Infinity;
-  for (let k = 0; k < 8; k++) {
-    const a = k * Math.PI / 4;
-    const v = realElevation(lon + Math.cos(a) * 0.45, lat + Math.sin(a) * 0.45);
-    if (v > mx) mx = v;
-  }
-  return mx > -40 ? mx : 0;
+  return lakeLevel(surface(lon,lat));
 }
 
 // ---------- 高程接口 ----------
@@ -347,10 +325,10 @@ export function elevationAt(lon, lat) {
   // 归一化经度到 [-180, 180)，避免窗口跨日界线时高程格网被夹到边缘
   lon = ((lon + 540) % 360) - 180;
   lat = Math.max(-89.999, Math.min(89.999, lat));
-  const t = surfaceType(lon, lat);
-  if (t === 2) return { elevation: lakeSurfaceElevation(lon, lat), land: false, lake: true };
+  const hit = surface(lon, lat);
+  if (hit.type === 2) return { elevation: lakeLevel(hit), land: false, lake: true };
   const h = realElevation(lon, lat);
-  if (t === 0) return { elevation: Math.min(0, h), land: false };
+  if (hit.type === 0) return { elevation: Math.min(0, h), land: false };
   return { elevation: h, land: true };
 }
 
@@ -413,6 +391,7 @@ export function elevationColorLUT() {
 }
 
 export function elevationLabel(h, lake = false, land = h >= 0) {
+  if (lake && h == null) return '湖面高程未收录';
   const label = lake ? '湖面海拔' : land ? '海拔' : '水深';
   const value = lake || land ? h : -h;
   return `${label}约 ${Math.round(value)} m`;

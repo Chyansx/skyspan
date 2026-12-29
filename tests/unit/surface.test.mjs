@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { EARTH_R, SHELL, EarthDetail, earthFrame, surfaceWindow, coversFootprint } from '../../src/render/EarthDetail.js';
 import { createPatchJob, stepPatchJob } from '../../src/render/patchCore.js';
 import { ELEV_W, ELEV_H, ELEV_LAT0, ELEV_LON0, ELEV_DEG, decodeElevBytes } from '../../src/data/elevation.js';
-import { setElevGrid, elevationAt, realElevation, localRelief, landFineDetail, seafloorDetail } from '../../src/core/terrain.js';
+import { setElevGrid, elevationAt, elevationLabel, realElevation, localRelief, landFineDetail, seafloorDetail } from '../../src/core/terrain.js';
 
 const footprint = (lat, lon, alt, aspect, tilt = 0, heading = 0) => {
   const st = {lat, lon, alt, aspect, tilt, heading, h: 900, w: 900*aspect};
@@ -125,6 +125,37 @@ test('相同地表的整块与分帧高程计算一致，探针读数不叠加�
   assert.ok(a.hs.some(h => h > 5000));
   const height = elevationAt(point.lon, point.lat).elevation;
   assert.ok(Math.abs(height - realElevation(point.lon,point.lat)) < 1e-6);
+});
+
+test('湖面按水体取值，岛屿在地表纹理与射线读数中均为陆地', () => {
+  setElevGrid(decodeElevBytes(readFileSync(new URL('../../public/data/elevation.bin',import.meta.url))));
+  for (const [lon,lat,height] of [
+    [28,-17,485], [28.4,-16.65,485], // 卡里巴湖两处相距 50 多公里的测点
+    [-85.3,11.5,32], [50,41,-28], // 尼加拉瓜湖、里海
+    [-79.4,44.44,215], [-79.4,44.53,215], [-79.3,43.59,74] // 辛科湖不借用安大略湖的水位
+  ]) {
+    assert.deepEqual(elevationAt(lon,lat),{elevation:height,land:false,lake:true});
+  }
+  const deadSea = elevationAt(35.48,31.5);
+  assert.ok(deadSea.lake && deadSea.elevation < -350);
+  assert.deepEqual(elevationAt(35.52,31.68),deadSea);
+  const lochNess = elevationAt(-4.46,57.29);
+  assert.ok(lochNess.lake && lochNess.elevation === null);
+  assert.equal(elevationLabel(lochNess.elevation,lochNess.lake),'湖面高程未收录');
+
+  // 奥尔洪岛曾被当成第二个湖面覆盖在贝加尔湖上。
+  for (const [lon,type] of [[107.52,1],[107.9,2]]) {
+    const patch = createPatchJob({lon,lat:53.2,zoom:200,pxPerRad:48000,w:31,h:31,q:1});
+    assert.equal(patch.types[Math.floor(patch.types.length/2)],type);
+    const hit = elevationAt(lon,53.2);
+    assert.equal(hit.land,type===1);
+    if (hit.land) assert.ok(Math.abs(hit.elevation-realElevation(lon,53.2)) < 1e-6);
+    else assert.equal(hit.elevation,456);
+  }
+
+  setElevGrid(new Int16Array(ELEV_W*ELEV_H).fill(120));
+  assert.equal(elevationAt(-79.4,44.44).elevation,120,'替换格网时应清空湖面估值缓存');
+  assert.equal(elevationAt(-79.3,43.59).elevation,74,'已知湖面不受周围格网高度影响');
 });
 
 test('格陵兰冰盖图层可独立关闭，关闭后保留地形设色', () => {
